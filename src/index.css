@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --wa-teal: #008069;
+  --wa-teal-dark: #075e54;
+  --wa-green: #25d366;
+  --wa-accent: #00a884;
+  accent-color: var(--wa-accent);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background-color: #ffffff;
+  color: #111b21;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/* Authentic subtle WhatsApp chat wallpaper */
+.wa-chat-bg {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(17, 27, 33, 0.045) 1px, transparent 0),
+    radial-gradient(rgba(17, 27, 33, 0.03) 1px, transparent 0);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Accessible scrollbar theming */
+* {
+  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-width: auto;
+}
+
+/* Prevent background page scroll when native modal dialog is open */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(11, 20, 26, 0.65);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

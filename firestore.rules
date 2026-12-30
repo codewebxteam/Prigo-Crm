@@ -1,0 +1,897 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Prigo CRM (Standard edition, (default) DB)
+// ===============================================================
+//
+// Auth: Firebase Authentication (Email/Password).
+// Authority source: Server-controlled `/users/{uid}` documents
+// (client create/delete is disabled; `role`, `isBlocked`, `blockedAt`,
+// and `permissions` can never be self-modified or escalated).
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - name: string (required, 1..100 chars)
+//   - email: string (required, valid email, 3..150 chars)
+//   - phone: string (optional, 0..30 chars)
+//   - phoneNormalized: string (optional, 0..20 chars)
+//   - employeeCode: string (optional, 1..40 chars)
+//   - loginId: string (optional, 1..80 chars)
+//   - role: string enum ['admin', 'manager', 'telecaller'] (required, immutable)
+//   - managerId: string (1..128) | null (optional; null = unassigned pool)
+//   - releasedAt: timestamp | string (0..40) | null (optional)
+//   - experience: string enum ['Fresher', 'Experienced'] | null (optional)
+//   - department: string (optional, 0..100 chars)
+//   - city: string (optional, 0..80 chars)
+//   - whatsappNumber: string (optional, 0..30 chars)
+//   - shift: string (optional, 0..100 chars)
+//   - bio: string (optional, 0..500 chars)
+//   - targetMonthly: int (optional, 0..10000)
+//   - isActive: bool (required)
+//   - isBlocked: bool (optional; treated as false only when absent or false)
+//   - blockedAt: timestamp | string (0..40) | null (optional)
+//   - mustChangePassword: bool (optional; self may only clear to false)
+//   - permissions: map | null (optional; ManagerPermissions booleans only)
+//   - joinedAt: timestamp | string (0..40) (optional)
+//   - createdAt: timestamp | string (0..40) (optional, immutable)
+//   - updatedAt: timestamp (optional; must equal request.time when changed)
+// Note: No plaintext passwords are ever stored in Firestore.
+//
+// Collection: leads
+// Document ID: {leadId} (created by Express backend Admin SDK)
+// Fields:
+//   - name: string (required, 1..120 chars)
+//   - phone: string (required, 5..30 chars, immutable)
+//   - phoneNormalized: string (required, 5..20 chars, immutable)
+//   - company: string (0..120) | null (optional)
+//   - city: string (0..80) | null (optional)
+//   - source: string (required, 1..40 chars, immutable)
+//   - status: string enum ['New', 'Contacted', 'Interested', 'Follow-up',
+//             'Converted', 'Not Interested'] (required)
+//   - assignedToId: string (1..128) | null (required key)
+//   - assignedToName: string (0..120) | null (optional)
+//   - managerId: string (1..128) | null (optional)
+//   - unreadCount: int (required, 0..10000)
+//   - lastMessagePreview: string (optional, 0..2000 chars)
+//   - lastActivityAt: timestamp (required; request.time when changed by client)
+//   - createdAt: timestamp (required, immutable)
+//   - createdDateKey: string (required, 8..20 chars, immutable)
+//   - convertedAt: string (0..40) | null (optional)
+//   - lostReason: string (0..300) | null (optional)
+//   - nextFollowUp: string (0..40) | null (optional)
+//   - nextFollowUpAt: timestamp | null (optional)
+//   - tags: list<string> (optional; max 15 items, each 1..40 chars)
+//   - aiEnabled: bool (optional)
+//   - aiHandoffReason: string (0..300) | null (optional)
+//   - lastCustomerMsgAt: timestamp | null (optional)
+//   - category: string enum ['Solar', 'RO', 'Water Plant'] | null (optional)
+//
+// Subcollection: leads/{leadId}/messages
+// Document ID: {messageId}
+//   - Read-only for clients with access to the parent lead.
+//   - All writes happen strictly via the Express backend Admin SDK.
+//
+// Subcollection: leads/{leadId}/timeline
+// Document ID: {eventId} (append-only audit log)
+// Fields:
+//   - type: string enum ['assigned', 'reassigned', 'whatsapp_in',
+//           'whatsapp_out', 'status_change', 'call_note', 'followup_set',
+//           'ai_reply', 'ai_handoff'] (required)
+//   - title: string (required, 1..150 chars)
+//   - description: string (required, 0..1000 chars)
+//   - actor: string (required, 1..100 chars)
+//   - actorId: string (required, must equal request.auth.uid)
+//   - createdAt: timestamp (required, must equal request.time)
+//
+// Collection: templates
+// Document ID: {templateId}
+// Fields:
+//   - label: string (required, 1..100 chars)
+//   - text: string (required, 1..2000 chars)
+//   - category: string (optional, 0..60 chars)
+//   - isActive: bool (optional)
+//   - createdBy: string (optional, 1..128 chars, == auth.uid on create, immutable)
+//   - createdAt: timestamp (optional, == request.time on create, immutable)
+//   - updatedAt: timestamp (optional, == request.time on write)
+//   - updatedBy: string (optional, == auth.uid on write)
+//
+// Collection: settings
+// Document ID: 'global' (client-writable only for docId == 'global')
+// Fields (non-secret CRM/WhatsApp config only — NO access tokens/secrets):
+//   - roundRobinActiveOnly: bool (optional)
+//   - keepExistingOwnerOnReply: bool (optional)
+//   - notifyManagerOnReassign: bool (optional)
+//   - enterToSend: bool (optional)
+//   - appendSignature: bool (optional)
+//   - signatureText: string (optional, 0..200 chars)
+//   - companyName: string (optional, 0..100 chars)
+//   - whatsappConfig: map (optional; displayNumber, phoneNumberId, wabaId,
+//                     webhookUrl [https:// or ''], isConnected)
+//   - aiEnabled: bool (optional)
+//   - aiAutoReply: bool (optional)
+//   - aiHandoffKeywords: list<string> (optional; max 20 items, each 1..50 chars)
+//   - updatedAt: timestamp (optional, == request.time on write)
+//   - updatedBy: string (optional, == auth.uid on write)
+//
+// Collection: ai_knowledge
+// Document ID: {docId}
+// Fields:
+//   - title: string (required, 1..150 chars)
+//   - content: string (required, 1..10000 chars)
+//   - category: string (optional, 0..80 chars)
+//   - tags: list<string> (optional; max 15 items, each 1..40 chars)
+//   - isActive: bool (optional)
+//   - priority: int (optional, 0..100)
+//   - source: string (optional, 0..120 chars)
+//   - createdAt: timestamp (optional, == request.time on create, immutable)
+//   - updatedAt: timestamp (optional, == request.time on write)
+//   - updatedBy: string (optional, == auth.uid on write)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function leadDocPath(leadId) {
+      return /databases/$(database)/documents/leads/$(leadId);
+    }
+
+    function hasUserProfile() {
+      return isAuthenticated() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    // Fail-closed: only absent `isBlocked` or explicit boolean `false` counts as unblocked.
+    // All `exists()`/`get()` calls on the caller's user doc share a single cached read.
+    function isUnblockedUser() {
+      return hasUserProfile() &&
+        currentUserData().get('isBlocked', false) == false;
+    }
+
+    function isAdmin() {
+      return isUnblockedUser() && currentUserData().role == 'admin';
+    }
+
+    function isManager() {
+      return isUnblockedUser() && currentUserData().role == 'manager';
+    }
+
+    function isTelecaller() {
+      return isUnblockedUser() && currentUserData().role == 'telecaller';
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function affectedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !affectedKeys().hasAny(fields);
+    }
+
+    function isValidStringRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidStringRange(data[field], minLen, maxLen);
+    }
+
+    function isOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidStringRange(data[field], minLen, maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalNullableTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isOptionalDateLike(data, field) {
+      return !(field in data) ||
+        data[field] is timestamp ||
+        isValidStringRange(data[field], 0, 40);
+    }
+
+    function isOptionalNullableDateLike(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        isValidStringRange(data[field], 0, 40);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 150 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidHttpsOrEmpty(url) {
+      return url is string &&
+        url.size() <= 300 &&
+        (url == '' || url.matches("^https://.*"));
+    }
+
+    function isServerTimestampIfChanged(field) {
+      return !affectedKeys().hasAny([field]) ||
+        (field in request.resource.data && request.resource.data[field] == request.time);
+    }
+
+    function isServerTimestampIfPresentOnCreate(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == request.time;
+    }
+
+    function isSelfActorIfChanged(field) {
+      return !affectedKeys().hasAny([field]) ||
+        (field in request.resource.data && request.resource.data[field] == request.auth.uid);
+    }
+
+    function isSelfActorIfPresentOnCreate(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == request.auth.uid;
+    }
+
+    // Deep inspection of tags list (max 15 non-empty strings, 1..40 chars each).
+    function isValidTagsList(tags) {
+      return tags is list &&
+        tags.size() <= 15 &&
+        (tags.size() <= 0 || isValidStringRange(tags[0], 1, 40)) &&
+        (tags.size() <= 1 || isValidStringRange(tags[1], 1, 40)) &&
+        (tags.size() <= 2 || isValidStringRange(tags[2], 1, 40)) &&
+        (tags.size() <= 3 || isValidStringRange(tags[3], 1, 40)) &&
+        (tags.size() <= 4 || isValidStringRange(tags[4], 1, 40)) &&
+        (tags.size() <= 5 || isValidStringRange(tags[5], 1, 40)) &&
+        (tags.size() <= 6 || isValidStringRange(tags[6], 1, 40)) &&
+        (tags.size() <= 7 || isValidStringRange(tags[7], 1, 40)) &&
+        (tags.size() <= 8 || isValidStringRange(tags[8], 1, 40)) &&
+        (tags.size() <= 9 || isValidStringRange(tags[9], 1, 40)) &&
+        (tags.size() <= 10 || isValidStringRange(tags[10], 1, 40)) &&
+        (tags.size() <= 11 || isValidStringRange(tags[11], 1, 40)) &&
+        (tags.size() <= 12 || isValidStringRange(tags[12], 1, 40)) &&
+        (tags.size() <= 13 || isValidStringRange(tags[13], 1, 40)) &&
+        (tags.size() <= 14 || isValidStringRange(tags[14], 1, 40));
+    }
+
+    // Deep inspection of keyword list (max 20 non-empty strings, 1..50 chars each).
+    function isValidKeywordList(keywords) {
+      return keywords is list &&
+        keywords.size() <= 20 &&
+        (keywords.size() <= 0 || isValidStringRange(keywords[0], 1, 50)) &&
+        (keywords.size() <= 1 || isValidStringRange(keywords[1], 1, 50)) &&
+        (keywords.size() <= 2 || isValidStringRange(keywords[2], 1, 50)) &&
+        (keywords.size() <= 3 || isValidStringRange(keywords[3], 1, 50)) &&
+        (keywords.size() <= 4 || isValidStringRange(keywords[4], 1, 50)) &&
+        (keywords.size() <= 5 || isValidStringRange(keywords[5], 1, 50)) &&
+        (keywords.size() <= 6 || isValidStringRange(keywords[6], 1, 50)) &&
+        (keywords.size() <= 7 || isValidStringRange(keywords[7], 1, 50)) &&
+        (keywords.size() <= 8 || isValidStringRange(keywords[8], 1, 50)) &&
+        (keywords.size() <= 9 || isValidStringRange(keywords[9], 1, 50)) &&
+        (keywords.size() <= 10 || isValidStringRange(keywords[10], 1, 50)) &&
+        (keywords.size() <= 11 || isValidStringRange(keywords[11], 1, 50)) &&
+        (keywords.size() <= 12 || isValidStringRange(keywords[12], 1, 50)) &&
+        (keywords.size() <= 13 || isValidStringRange(keywords[13], 1, 50)) &&
+        (keywords.size() <= 14 || isValidStringRange(keywords[14], 1, 50)) &&
+        (keywords.size() <= 15 || isValidStringRange(keywords[15], 1, 50)) &&
+        (keywords.size() <= 16 || isValidStringRange(keywords[16], 1, 50)) &&
+        (keywords.size() <= 17 || isValidStringRange(keywords[17], 1, 50)) &&
+        (keywords.size() <= 18 || isValidStringRange(keywords[18], 1, 50)) &&
+        (keywords.size() <= 19 || isValidStringRange(keywords[19], 1, 50));
+    }
+
+    function isValidManagerPermissions(data) {
+      return !('permissions' in data) ||
+        data.permissions == null ||
+        (
+          data.permissions is map &&
+          data.permissions.keys().hasOnly([
+            'canAddTelecallers',
+            'canReassignLeads',
+            'canReplyWhatsapp',
+            'canExportReports'
+          ]) &&
+          isOptionalBool(data.permissions, 'canAddTelecallers') &&
+          isOptionalBool(data.permissions, 'canReassignLeads') &&
+          isOptionalBool(data.permissions, 'canReplyWhatsapp') &&
+          isOptionalBool(data.permissions, 'canExportReports')
+        );
+    }
+
+    // Check caller can access parent lead (also prevents orphaned subcollection access).
+    // Max get() cost: 1 (caller user doc) + 1 (parent lead doc) = 2.
+    function canAccessParentLead(leadId) {
+      return isUnblockedUser() &&
+        exists(leadDocPath(leadId)) &&
+        (
+          isAdmin() ||
+          (isManager() && get(leadDocPath(leadId)).data.get('managerId', null) == request.auth.uid) ||
+          (isTelecaller() && get(leadDocPath(leadId)).data.get('assignedToId', null) == request.auth.uid)
+        );
+    }
+
+    function isValidManagerRef(targetManagerId) {
+      return targetManagerId == null ||
+        (
+          targetManagerId is string &&
+          targetManagerId.size() >= 1 &&
+          targetManagerId.size() <= 128 &&
+          exists(userDocPath(targetManagerId)) &&
+          get(userDocPath(targetManagerId)).data.role in ['admin', 'manager'] &&
+          get(userDocPath(targetManagerId)).data.get('isBlocked', false) == false
+        );
+    }
+
+    function isValidLeadAssigneeForAdmin(targetUid) {
+      return targetUid == null ||
+        (
+          targetUid is string &&
+          targetUid.size() >= 1 &&
+          targetUid.size() <= 128 &&
+          exists(userDocPath(targetUid)) &&
+          get(userDocPath(targetUid)).data.get('isBlocked', false) == false
+        );
+    }
+
+    function isValidLeadAssigneeForManager(targetUid) {
+      return targetUid is string &&
+        targetUid.size() >= 1 &&
+        targetUid.size() <= 128 &&
+        (
+          targetUid == request.auth.uid ||
+          (
+            exists(userDocPath(targetUid)) &&
+            get(userDocPath(targetUid)).data.role == 'telecaller' &&
+            get(userDocPath(targetUid)).data.get('managerId', null) == request.auth.uid &&
+            get(userDocPath(targetUid)).data.get('isBlocked', false) == false
+          )
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators (called in create/update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'name',
+          'email',
+          'phone',
+          'phoneNormalized',
+          'employeeCode',
+          'loginId',
+          'role',
+          'managerId',
+          'releasedAt',
+          'experience',
+          'department',
+          'city',
+          'whatsappNumber',
+          'shift',
+          'bio',
+          'targetMonthly',
+          'isActive',
+          'isBlocked',
+          'blockedAt',
+          'mustChangePassword',
+          'permissions',
+          'joinedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['name', 'email', 'role', 'isActive']) &&
+        isValidStringRange(data.name, 1, 100) &&
+        isValidEmail(data.email) &&
+        isOptionalString(data, 'phone', 0, 30) &&
+        isOptionalString(data, 'phoneNormalized', 0, 20) &&
+        isOptionalString(data, 'employeeCode', 1, 40) &&
+        isOptionalString(data, 'loginId', 1, 80) &&
+        data.role in ['admin', 'manager', 'telecaller'] &&
+        isOptionalNullableString(data, 'managerId', 1, 128) &&
+        isOptionalNullableDateLike(data, 'releasedAt') &&
+        (!('experience' in data) || data.experience == null ||
+          data.experience in ['Fresher', 'Experienced']) &&
+        isOptionalString(data, 'department', 0, 100) &&
+        isOptionalString(data, 'city', 0, 80) &&
+        isOptionalString(data, 'whatsappNumber', 0, 30) &&
+        isOptionalString(data, 'shift', 0, 100) &&
+        isOptionalString(data, 'bio', 0, 500) &&
+        (!('targetMonthly' in data) ||
+          (data.targetMonthly is int &&
+           data.targetMonthly >= 0 &&
+           data.targetMonthly <= 10000)) &&
+        data.isActive is bool &&
+        isOptionalBool(data, 'isBlocked') &&
+        isOptionalNullableDateLike(data, 'blockedAt') &&
+        isOptionalBool(data, 'mustChangePassword') &&
+        isValidManagerPermissions(data) &&
+        isOptionalDateLike(data, 'joinedAt') &&
+        isOptionalDateLike(data, 'createdAt') &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidLead(data) {
+      return hasOnlyAllowedFields([
+          'name',
+          'phone',
+          'phoneNormalized',
+          'company',
+          'city',
+          'source',
+          'status',
+          'assignedToId',
+          'assignedToName',
+          'managerId',
+          'unreadCount',
+          'lastMessagePreview',
+          'lastActivityAt',
+          'createdAt',
+          'createdDateKey',
+          'convertedAt',
+          'lostReason',
+          'nextFollowUp',
+          'nextFollowUpAt',
+          'tags',
+          'aiEnabled',
+          'aiHandoffReason',
+          'lastCustomerMsgAt',
+          'category'
+        ]) &&
+        hasRequiredFields([
+          'name',
+          'phone',
+          'phoneNormalized',
+          'source',
+          'status',
+          'assignedToId',
+          'unreadCount',
+          'lastActivityAt',
+          'createdAt',
+          'createdDateKey'
+        ]) &&
+        isValidStringRange(data.name, 1, 120) &&
+        isValidStringRange(data.phone, 5, 30) &&
+        isValidStringRange(data.phoneNormalized, 5, 20) &&
+        isOptionalNullableString(data, 'company', 0, 120) &&
+        isOptionalNullableString(data, 'city', 0, 80) &&
+        isValidStringRange(data.source, 1, 40) &&
+        data.status in [
+          'New',
+          'Contacted',
+          'Interested',
+          'Follow-up',
+          'Converted',
+          'Not Interested'
+        ] &&
+        (data.assignedToId == null || isValidStringRange(data.assignedToId, 1, 128)) &&
+        isOptionalNullableString(data, 'assignedToName', 0, 120) &&
+        isOptionalNullableString(data, 'managerId', 1, 128) &&
+        data.unreadCount is int &&
+        data.unreadCount >= 0 &&
+        data.unreadCount <= 10000 &&
+        isOptionalString(data, 'lastMessagePreview', 0, 2000) &&
+        data.lastActivityAt is timestamp &&
+        data.createdAt is timestamp &&
+        isValidStringRange(data.createdDateKey, 8, 20) &&
+        isOptionalNullableString(data, 'convertedAt', 0, 40) &&
+        isOptionalNullableString(data, 'lostReason', 0, 300) &&
+        isOptionalNullableString(data, 'nextFollowUp', 0, 40) &&
+        isOptionalNullableTimestamp(data, 'nextFollowUpAt') &&
+        (!('tags' in data) || isValidTagsList(data.tags)) &&
+        isOptionalBool(data, 'aiEnabled') &&
+        isOptionalNullableString(data, 'aiHandoffReason', 0, 300) &&
+        isOptionalNullableTimestamp(data, 'lastCustomerMsgAt') &&
+        (!('category' in data) ||
+          data.category == null ||
+          data.category in ['Solar', 'RO', 'Water Plant']);
+    }
+
+    function isValidTimelineEvent(data) {
+      return hasOnlyAllowedFields([
+          'type',
+          'title',
+          'description',
+          'actor',
+          'actorId',
+          'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'type',
+          'title',
+          'description',
+          'actor',
+          'actorId',
+          'createdAt'
+        ]) &&
+        data.type in [
+          'assigned',
+          'reassigned',
+          'whatsapp_in',
+          'whatsapp_out',
+          'status_change',
+          'call_note',
+          'followup_set',
+          'ai_reply',
+          'ai_handoff'
+        ] &&
+        isValidStringRange(data.title, 1, 150) &&
+        isValidStringRange(data.description, 0, 1000) &&
+        isValidStringRange(data.actor, 1, 100) &&
+        data.actorId is string &&
+        data.actorId == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidTemplate(data) {
+      return hasOnlyAllowedFields([
+          'label',
+          'text',
+          'category',
+          'isActive',
+          'createdBy',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        hasRequiredFields(['label', 'text']) &&
+        isValidStringRange(data.label, 1, 100) &&
+        isValidStringRange(data.text, 1, 2000) &&
+        isOptionalString(data, 'category', 0, 60) &&
+        isOptionalBool(data, 'isActive') &&
+        isOptionalString(data, 'createdBy', 1, 128) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidWhatsappConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasOnly([
+          'displayNumber',
+          'phoneNumberId',
+          'wabaId',
+          'webhookUrl',
+          'isConnected'
+        ]) &&
+        isOptionalString(cfg, 'displayNumber', 0, 30) &&
+        isOptionalString(cfg, 'phoneNumberId', 0, 60) &&
+        isOptionalString(cfg, 'wabaId', 0, 60) &&
+        (!('webhookUrl' in cfg) || isValidHttpsOrEmpty(cfg.webhookUrl)) &&
+        isOptionalBool(cfg, 'isConnected');
+    }
+
+    function isValidGlobalSettings(data) {
+      return hasOnlyAllowedFields([
+          'roundRobinActiveOnly',
+          'keepExistingOwnerOnReply',
+          'notifyManagerOnReassign',
+          'enterToSend',
+          'appendSignature',
+          'signatureText',
+          'companyName',
+          'whatsappConfig',
+          'aiEnabled',
+          'aiAutoReply',
+          'aiHandoffKeywords',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        isOptionalBool(data, 'roundRobinActiveOnly') &&
+        isOptionalBool(data, 'keepExistingOwnerOnReply') &&
+        isOptionalBool(data, 'notifyManagerOnReassign') &&
+        isOptionalBool(data, 'enterToSend') &&
+        isOptionalBool(data, 'appendSignature') &&
+        isOptionalString(data, 'signatureText', 0, 200) &&
+        isOptionalString(data, 'companyName', 0, 100) &&
+        (!('whatsappConfig' in data) || isValidWhatsappConfig(data.whatsappConfig)) &&
+        isOptionalBool(data, 'aiEnabled') &&
+        isOptionalBool(data, 'aiAutoReply') &&
+        (!('aiHandoffKeywords' in data) || isValidKeywordList(data.aiHandoffKeywords)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidAiKnowledge(data) {
+      return hasOnlyAllowedFields([
+          'title',
+          'content',
+          'category',
+          'tags',
+          'isActive',
+          'priority',
+          'source',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        hasRequiredFields(['title', 'content']) &&
+        isValidStringRange(data.title, 1, 150) &&
+        isValidStringRange(data.content, 1, 10000) &&
+        isOptionalString(data, 'category', 0, 80) &&
+        (!('tags' in data) || isValidTagsList(data.tags)) &&
+        isOptionalBool(data, 'isActive') &&
+        (!('priority' in data) ||
+          (data.priority is int && data.priority >= 0 && data.priority <= 100)) &&
+        isOptionalString(data, 'source', 0, 120) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    // ===============================================================
+    // Role-Scoped Update Helpers
+    // ===============================================================
+
+    function isSelfUserUpdate(uid) {
+      return isOwner(uid) &&
+        isUnblockedUser() &&
+        affectedKeys().hasOnly([
+          'name',
+          'bio',
+          'shift',
+          'city',
+          'department',
+          'whatsappNumber',
+          'isActive',
+          'updatedAt',
+          'mustChangePassword'
+        ]) &&
+        (!affectedKeys().hasAny(['mustChangePassword']) ||
+          request.resource.data.mustChangePassword == false) &&
+        isServerTimestampIfChanged('updatedAt');
+    }
+
+    function isAdminUserUpdate(uid) {
+      return isAdmin() &&
+        areImmutableFieldsUnchanged(['role', 'createdAt']) &&
+        (uid != request.auth.uid || !affectedKeys().hasAny(['isBlocked', 'blockedAt'])) &&
+        (!affectedKeys().hasAny(['managerId']) ||
+          request.resource.data.get('managerId', null) == null ||
+          (request.resource.data.role == 'telecaller' &&
+           isValidManagerRef(request.resource.data.managerId))) &&
+        isServerTimestampIfChanged('updatedAt');
+    }
+
+    function isManagerTelecallerUpdate(uid) {
+      return isManager() &&
+        uid != request.auth.uid &&
+        resource.data.role == 'telecaller' &&
+        affectedKeys().hasOnly([
+          'name',
+          'bio',
+          'shift',
+          'city',
+          'department',
+          'whatsappNumber',
+          'experience',
+          'targetMonthly',
+          'isActive',
+          'managerId',
+          'releasedAt',
+          'updatedAt',
+          'mustChangePassword'
+        ]) &&
+        (
+          // Claiming an unblocked unassigned telecaller into own team
+          (
+            resource.data.get('managerId', null) == null &&
+            resource.data.get('isBlocked', false) == false &&
+            request.resource.data.get('managerId', null) == request.auth.uid
+          ) ||
+          // Updating or releasing a telecaller currently on own team
+          (
+            resource.data.get('managerId', null) == request.auth.uid &&
+            (
+              request.resource.data.get('managerId', null) == request.auth.uid ||
+              request.resource.data.get('managerId', null) == null
+            )
+          )
+        ) &&
+        isServerTimestampIfChanged('updatedAt');
+    }
+
+    function isAdminLeadUpdate() {
+      return isAdmin() &&
+        areImmutableFieldsUnchanged([
+          'phone',
+          'phoneNormalized',
+          'createdAt',
+          'createdDateKey',
+          'source'
+        ]) &&
+        (!affectedKeys().hasAny(['assignedToId']) ||
+          isValidLeadAssigneeForAdmin(request.resource.data.assignedToId)) &&
+        (!affectedKeys().hasAny(['managerId']) ||
+          isValidManagerRef(request.resource.data.get('managerId', null))) &&
+        isServerTimestampIfChanged('lastActivityAt');
+    }
+
+    function isManagerLeadUpdate() {
+      return isManager() &&
+        resource.data.get('managerId', null) == request.auth.uid &&
+        request.resource.data.get('managerId', null) == request.auth.uid &&
+        affectedKeys().hasOnly([
+          'status',
+          'nextFollowUp',
+          'nextFollowUpAt',
+          'convertedAt',
+          'lostReason',
+          'unreadCount',
+          'tags',
+          'aiEnabled',
+          'aiHandoffReason',
+          'assignedToId',
+          'assignedToName',
+          'lastActivityAt',
+          'category'
+        ]) &&
+        (!affectedKeys().hasAny(['assignedToId']) ||
+          isValidLeadAssigneeForManager(request.resource.data.assignedToId)) &&
+        isServerTimestampIfChanged('lastActivityAt');
+    }
+
+    function isTelecallerLeadUpdate() {
+      return isTelecaller() &&
+        resource.data.get('assignedToId', null) == request.auth.uid &&
+        affectedKeys().hasOnly([
+          'status',
+          'convertedAt',
+          'lostReason',
+          'nextFollowUp',
+          'nextFollowUpAt',
+          'unreadCount',
+          'tags',
+          'aiEnabled',
+          'aiHandoffReason',
+          'category'
+        ]);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users: strict self-read (even if blocked, for AccessDeniedScreen),
+    // admin reads all, manager reads telecallers (team, unassigned pool,
+    // unique phone lookup). Direct field checks preserve list-query analysis.
+    // Create/delete are backend Admin SDK only.
+    match /users/{uid} {
+      allow read: if isOwner(uid) ||
+        isAdmin() ||
+        (isManager() && resource.data.role == 'telecaller');
+
+      allow create, delete: if false;
+
+      allow update: if isValidUser(request.resource.data) && (
+        isSelfUserUpdate(uid) ||
+        isAdminUserUpdate(uid) ||
+        isManagerTelecallerUpdate(uid)
+      );
+    }
+
+    // Leads: created by WhatsApp webhook Admin SDK; delete disabled to preserve history.
+    match /leads/{leadId} {
+      allow read: if isAdmin() ||
+        (isManager() && resource.data.managerId == request.auth.uid) ||
+        (isTelecaller() && resource.data.assignedToId == request.auth.uid);
+
+      allow create, delete: if false;
+
+      allow update: if isValidLead(request.resource.data) && (
+        isAdminLeadUpdate() ||
+        isManagerLeadUpdate() ||
+        isTelecallerLeadUpdate()
+      );
+
+      // Messages: readable by users with parent lead access; ALL writes via Admin SDK.
+      match /messages/{messageId} {
+        allow read: if canAccessParentLead(leadId);
+        allow write: if false;
+      }
+
+      // Timeline: append-only audit log for users with parent lead access.
+      match /timeline/{eventId} {
+        allow read: if canAccessParentLead(leadId);
+        allow create: if canAccessParentLead(leadId) &&
+          isValidTimelineEvent(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    // Quick-reply templates: readable by all unblocked users; managed by admin/manager.
+    match /templates/{templateId} {
+      allow read: if isUnblockedUser();
+
+      allow create: if (isAdmin() || isManager()) &&
+        isValidTemplate(request.resource.data) &&
+        isSelfActorIfPresentOnCreate('createdBy') &&
+        isSelfActorIfPresentOnCreate('updatedBy') &&
+        isServerTimestampIfPresentOnCreate('createdAt') &&
+        isServerTimestampIfPresentOnCreate('updatedAt');
+
+      allow update: if (isAdmin() || isManager()) &&
+        isValidTemplate(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdBy', 'createdAt']) &&
+        isSelfActorIfChanged('updatedBy') &&
+        isServerTimestampIfChanged('updatedAt');
+
+      allow delete: if isAdmin() || isManager();
+    }
+
+    // Global CRM / non-secret WhatsApp settings: readable by unblocked users;
+    // admin-only create/update on `global` doc; delete disabled.
+    match /settings/{docId} {
+      allow read: if isUnblockedUser();
+
+      allow create: if docId == 'global' &&
+        isAdmin() &&
+        isValidGlobalSettings(request.resource.data) &&
+        isSelfActorIfPresentOnCreate('updatedBy') &&
+        isServerTimestampIfPresentOnCreate('updatedAt');
+
+      allow update: if docId == 'global' &&
+        isAdmin() &&
+        isValidGlobalSettings(request.resource.data) &&
+        isSelfActorIfChanged('updatedBy') &&
+        isServerTimestampIfChanged('updatedAt');
+
+      allow delete: if false;
+    }
+
+    // AI Knowledge Base: readable by admin & manager; writable by admin only.
+    match /ai_knowledge/{docId} {
+      allow read: if isAdmin() || isManager();
+
+      allow create: if isAdmin() &&
+        isValidAiKnowledge(request.resource.data) &&
+        isSelfActorIfPresentOnCreate('updatedBy') &&
+        isServerTimestampIfPresentOnCreate('createdAt') &&
+        isServerTimestampIfPresentOnCreate('updatedAt');
+
+      allow update: if isAdmin() &&
+        isValidAiKnowledge(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']) &&
+        isSelfActorIfChanged('updatedBy') &&
+        isServerTimestampIfChanged('updatedAt');
+
+      allow delete: if isAdmin();
+    }
+
+    // Default deny on all other paths.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

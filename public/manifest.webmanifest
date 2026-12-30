@@ -1,0 +1,18 @@
+{
+  "name": "Prigo CRM",
+  "short_name": "Prigo",
+  "description": "Prigo WhatsApp Sales CRM for Telecallers",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#008069",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
