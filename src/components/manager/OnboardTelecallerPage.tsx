@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   RefreshCw,
   Search,
   Send,
@@ -15,11 +16,19 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
+  CATEGORY_BADGE_STYLES,
+  LEAD_CATEGORIES,
   buildCredentialsShareText,
   generateLoginId,
+  normalizeDepartment,
   normalizePhone,
 } from '../../lib/crmUtils';
-import type { Lead, TeamMember, TelecallerExperience } from '../../types/crm';
+import type {
+  Lead,
+  LeadCategory,
+  TeamMember,
+  TelecallerExperience,
+} from '../../types/crm';
 
 export interface TelecallerFormData {
   name: string;
@@ -42,6 +51,7 @@ interface OnboardTelecallerPageProps {
   allTelecallers: TeamMember[];
   allLeads: Lead[];
   currentManagerId: string;
+  defaultDepartment?: LeadCategory;
   nextEmployeeCode: string;
   onSave: (data: TelecallerFormData) => TeamMember | Promise<TeamMember>;
   onAddExisting: (memberId: string) => void;
@@ -54,6 +64,7 @@ export function OnboardTelecallerPage({
   allTelecallers,
   allLeads,
   currentManagerId,
+  defaultDepartment,
   nextEmployeeCode,
   onSave,
   onAddExisting,
@@ -71,8 +82,8 @@ export function OnboardTelecallerPage({
   const [experience, setExperience] = useState<TelecallerExperience>(
     editingMember?.experience ?? 'Fresher'
   );
-  const [department, setDepartment] = useState(
-    editingMember?.department ?? 'Inside Sales — Inbound'
+  const [department, setDepartment] = useState<LeadCategory>(
+    normalizeDepartment(editingMember?.department) ?? defaultDepartment ?? 'Solar'
   );
   const [city, setCity] = useState(editingMember?.city ?? '');
   const [whatsappNumber, setWhatsappNumber] = useState(
@@ -95,6 +106,8 @@ export function OnboardTelecallerPage({
   const [createdMember, setCreatedMember] = useState<TeamMember | null>(null);
   const [addedExisting, setAddedExisting] = useState<TeamMember | null>(null);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   // Strictly ONLY unassigned telecallers (not in ANY manager's team)
   const unassignedPool = useMemo(
@@ -149,11 +162,13 @@ export function OnboardTelecallerPage({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !password.trim() || duplicateOwner) return;
+    if (!name.trim() || !phone.trim() || !password.trim() || duplicateOwner || savingRef.current) return;
 
     const finalLoginId = loginId.trim() || generateLoginId(name.trim(), codeSuffix);
     const finalPassword = password.trim();
 
+    savingRef.current = true;
+    setSaving(true);
     try {
       const saved = await onSave({
         name: name.trim(),
@@ -162,7 +177,7 @@ export function OnboardTelecallerPage({
           email.trim() ||
           `${name.trim().toLowerCase().replace(/\s+/g, '.')}@prigocrm.in`,
         experience,
-        department: department.trim() || 'Inside Sales',
+        department,
         city: city.trim() || 'India',
         whatsappNumber: whatsappNumber.trim() || phone.trim(),
         shift: shift.trim() || '9:30 AM – 6:30 PM',
@@ -180,6 +195,9 @@ export function OnboardTelecallerPage({
       }
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Failed to save telecaller');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -557,19 +575,29 @@ export function OnboardTelecallerPage({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="tc-dept"
-                    className="mb-1 block text-xs font-semibold text-[#54656f]"
-                  >
-                    Department
-                  </label>
-                  <input
-                    id="tc-dept"
-                    type="text"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full rounded-xl border border-[#e9edef] bg-[#f8fafb] px-3 py-2 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none"
-                  />
+                  <p className="mb-1 block text-xs font-semibold text-[#54656f]">
+                    Department (Round-Robin Pool) *
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {LEAD_CATEGORIES.map((dept) => {
+                      const active = department === dept;
+                      return (
+                        <button
+                          key={dept}
+                          type="button"
+                          onClick={() => setDepartment(dept)}
+                          className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ring-1 ring-inset transition ${
+                            active
+                              ? CATEGORY_BADGE_STYLES[dept]
+                              : 'bg-[#f8fafb] text-[#54656f] ring-[#e9edef] hover:bg-[#f0f2f5]'
+                          }`}
+                        >
+                          {active && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                          {dept}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div>
                   <label
@@ -750,17 +778,23 @@ export function OnboardTelecallerPage({
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={onBack}
-                className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5]"
+                className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5] disabled:opacity-60"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={Boolean(duplicateOwner)}
-                className="rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
+                disabled={Boolean(duplicateOwner) || saving}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
               >
-                {editingMember ? 'Save Profile' : 'Create Account'}
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {saving
+                  ? 'Saving...'
+                  : editingMember
+                    ? 'Save Profile'
+                    : 'Create Account'}
               </button>
             </div>
           </form>

@@ -7,6 +7,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Loader2,
   Paperclip,
   Send,
   Sparkles,
@@ -71,6 +72,9 @@ export function BroadcastPage({
   const [rawFile, setRawFile] = useState<File | null>(null);
   const [sentCount, setSentCount] = useState<number | null>(null);
   const [sentRecipients, setSentRecipients] = useState<Lead[]>([]);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const sendingRef = useRef(false);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -129,15 +133,27 @@ export function BroadcastPage({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSend) return;
-    await onSendBroadcast(
-      selectedIds,
-      rawText.trim(),
-      attachment ?? undefined,
-      rawFile ?? undefined
-    );
-    setSentRecipients(selectedLeads);
-    setSentCount(selectedLeads.length);
+    if (!canSend || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendBroadcast(
+        selectedIds,
+        rawText.trim(),
+        attachment ?? undefined,
+        rawFile ?? undefined
+      );
+      setSentRecipients(selectedLeads);
+      setSentCount(selectedLeads.length);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : 'Failed to send broadcast message'
+      );
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   };
 
   return (
@@ -481,21 +497,37 @@ export function BroadcastPage({
                 </p>
               </section>
 
+              {sendError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                  {sendError}
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={sending}
                   onClick={onBack}
-                  className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5]"
+                  className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5] disabled:opacity-60"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={!canSend}
+                  disabled={!canSend || sending}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  Send to {selectedIds.length}
+                  {sending ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Sending to {selectedIds.length}...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      Send to {selectedIds.length}
+                    </>
+                  )}
                 </button>
               </div>
             </div>

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { UserMinus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Loader2, UserMinus, X } from 'lucide-react';
 
 interface ConfirmActionDialogProps {
   open: boolean;
@@ -7,7 +7,7 @@ interface ConfirmActionDialogProps {
   description: string;
   confirmLabel: string;
   tone?: 'warning' | 'danger' | 'primary';
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -21,6 +21,20 @@ export function ConfirmActionDialog({
   onCancel,
 }: ConfirmActionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  const handleConfirmClick = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -92,17 +106,20 @@ export function ConfirmActionDialog({
             <button
               type="button"
               autoFocus
+              disabled={busy}
               onClick={onCancel}
-              className="rounded-xl bg-[#f0f2f5] px-4 py-2 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
+              className="rounded-xl bg-[#f0f2f5] px-4 py-2 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef] disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={onConfirm}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold text-white transition ${confirmClass}`}
+              disabled={busy}
+              onClick={handleConfirmClick}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-70 ${confirmClass}`}
             >
-              {confirmLabel}
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busy ? 'Please wait...' : confirmLabel}
             </button>
           </div>
         </div>

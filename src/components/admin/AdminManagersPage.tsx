@@ -9,7 +9,12 @@ import {
   ShieldBan,
   ShieldCheck,
 } from 'lucide-react';
-import type { Lead, ManagerProfile, TeamMember } from '../../types/crm';
+import {
+  CATEGORY_BADGE_STYLES,
+  LEAD_CATEGORIES,
+  normalizeDepartment,
+} from '../../lib/crmUtils';
+import type { Lead, LeadCategory, ManagerProfile, TeamMember } from '../../types/crm';
 
 interface AdminManagersPageProps {
   managers: ManagerProfile[];
@@ -36,10 +41,13 @@ export function AdminManagersPage({
 }: AdminManagersPageProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ManagerFilter>('All');
+  const [deptFilter, setDeptFilter] = useState<'All' | LeadCategory>('All');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return managers.filter((mg) => {
+      const dept = normalizeDepartment(mg.department);
+      const matchesDept = deptFilter === 'All' || dept === deptFilter;
       const matchesFilter =
         filter === 'All' ||
         (filter === 'Active' && mg.isActive && !mg.isBlocked) ||
@@ -52,9 +60,9 @@ export function AdminManagersPage({
         mg.loginId.toLowerCase().includes(q) ||
         mg.department.toLowerCase().includes(q) ||
         mg.city.toLowerCase().includes(q);
-      return matchesFilter && matchesSearch;
+      return matchesDept && matchesFilter && matchesSearch;
     });
-  }, [managers, search, filter]);
+  }, [managers, search, filter, deptFilter]);
 
   const activeCount = managers.filter((m) => m.isActive).length;
 
@@ -81,15 +89,30 @@ export function AdminManagersPage({
 
       <div className="border-b border-[#e9edef] bg-white px-4 py-2.5 lg:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#667781]" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, phone, login ID..."
-              className="w-full rounded-full bg-[#f0f2f5] py-1.5 pl-9 pr-3 text-xs text-[#111b21] focus:outline-none focus:ring-2 focus:ring-[#00a884]/30"
-            />
+          <div className="flex flex-1 gap-2 sm:max-w-md">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#667781]" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search name, phone, login ID..."
+                className="w-full rounded-full bg-[#f0f2f5] py-1.5 pl-9 pr-3 text-xs text-[#111b21] focus:outline-none focus:ring-2 focus:ring-[#00a884]/30"
+              />
+            </div>
+            <select
+              aria-label="Filter by department"
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value as 'All' | LeadCategory)}
+              className="shrink-0 rounded-full bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] focus:outline-none"
+            >
+              <option value="All">All Depts</option>
+              {LEAD_CATEGORIES.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto pb-0.5">
@@ -160,9 +183,22 @@ export function AdminManagersPage({
                         <h2 className="truncate text-sm font-bold text-[#111b21]">
                           {mg.name}
                         </h2>
-                        <p className="truncate text-[11px] text-[#667781]">
-                          {mg.department}
-                        </p>
+                        {(() => {
+                          const dept = normalizeDepartment(mg.department);
+                          return dept ? (
+                            <span
+                              className={`mt-0.5 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                CATEGORY_BADGE_STYLES[dept]
+                              }`}
+                            >
+                              {dept} Team
+                            </span>
+                          ) : (
+                            <p className="truncate text-[11px] text-[#667781]">
+                              {mg.department || 'Unassigned Dept'}
+                            </p>
+                          );
+                        })()}
                       </div>
                     </button>
 

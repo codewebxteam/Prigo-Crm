@@ -37,7 +37,7 @@ export function CategoryBreakdownCard({
         )}
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-3">
+      <div className="grid gap-2.5 sm:grid-cols-2">
         {LEAD_CATEGORIES.map((cat) => {
           const items = leads.filter((l) => l.category === cat);
           const total = items.length;

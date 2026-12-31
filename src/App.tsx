@@ -46,9 +46,13 @@ import { TelecallerSettingsPage } from './components/telecaller/TelecallerSettin
 import { TopBar } from './components/telecaller/TopBar';
 import { WhatsAppChatPane } from './components/telecaller/WhatsAppChatPane';
 import { useAuth } from './contexts/AuthContext';
-import { DEFAULT_ADMIN_SETTINGS } from './lib/crmUtils';
-import { DEFAULT_MANAGER_SETTINGS } from './lib/crmUtils';
-import { DEFAULT_SETTINGS, isFollowUpToday } from './lib/crmUtils';
+import {
+  DEFAULT_ADMIN_SETTINGS,
+  DEFAULT_MANAGER_SETTINGS,
+  DEFAULT_SETTINGS,
+  isFollowUpToday,
+  normalizeDepartment,
+} from './lib/crmUtils';
 import { apiRequest } from './lib/api';
 import {
   addLeadCallNoteInDb,
@@ -67,6 +71,7 @@ import {
   subscribeTimeline,
   updateGlobalSettingsInDb,
   updateLeadCategoryInDb,
+  updateLeadContactInDb,
   updateLeadStatusInDb,
   updateUserDocInDb,
 } from './lib/crmService';
@@ -601,7 +606,7 @@ export function App() {
   const handleUpdateStatus = (leadId: string, newStatus: LeadStatus) => {
     const lead = allLeads.find((l) => l.id === leadId);
     if (!lead || !profile || lead.status === newStatus) return;
-    updateLeadStatusInDb(leadId, lead.status, newStatus, actorLabel, profile.uid).catch(
+    return updateLeadStatusInDb(leadId, lead.status, newStatus, actorLabel, profile.uid).catch(
       (err) => notifyError(err, 'Failed to update status')
     );
   };
@@ -609,21 +614,31 @@ export function App() {
   const handleUpdateCategory = (leadId: string, newCategory: LeadCategory) => {
     const lead = allLeads.find((l) => l.id === leadId);
     if (!lead || !profile || lead.category === newCategory) return;
-    updateLeadCategoryInDb(leadId, lead.category, newCategory, actorLabel, profile.uid).catch(
+    return updateLeadCategoryInDb(leadId, lead.category, newCategory, actorLabel, profile.uid).catch(
       (err) => notifyError(err, 'Failed to update category')
+    );
+  };
+
+  const handleUpdateContact = (
+    leadId: string,
+    updates: { name: string; city: string; company: string }
+  ) => {
+    if (!profile) return;
+    return updateLeadContactInDb(leadId, updates, actorLabel, profile.uid).catch((err) =>
+      notifyError(err, 'Failed to save contact details')
     );
   };
 
   const handleSetFollowUp = (leadId: string, dateTime: string) => {
     if (!profile) return;
-    setLeadFollowUpInDb(leadId, dateTime, actorLabel, profile.uid).catch((err) =>
+    return setLeadFollowUpInDb(leadId, dateTime, actorLabel, profile.uid).catch((err) =>
       notifyError(err, 'Failed to save follow-up')
     );
   };
 
   const handleAddCallNote = (leadId: string, note: string) => {
     if (!profile) return;
-    addLeadCallNoteInDb(leadId, note, actorLabel, profile.uid).catch((err) =>
+    return addLeadCallNoteInDb(leadId, note, actorLabel, profile.uid).catch((err) =>
       notifyError(err, 'Failed to add call note')
     );
   };
@@ -636,7 +651,7 @@ export function App() {
       setReassignLeadId(null);
       return;
     }
-    reassignLeadInDb(
+    return reassignLeadInDb(
       leadId,
       lead.assignedToName,
       { id: target.id, name: target.name, managerId: target.managerId },
@@ -686,12 +701,24 @@ export function App() {
       return { ...editingMember, ...data };
     }
 
+    const tcDept = normalizeDepartment(data.department);
+    const matchingManager =
+      tcDept
+        ? managers.find(
+            (m) => m.isActive && !m.isBlocked && normalizeDepartment(m.department) === tcDept
+          ) ?? managers.find((m) => normalizeDepartment(m.department) === tcDept)
+        : undefined;
+    const defaultManagerId =
+      profile?.role === 'manager'
+        ? profile.uid
+        : matchingManager?.id ?? managers[0]?.id ?? null;
+
     const res = await apiRequest<{ user: TeamMember }>('/api/users', {
       method: 'POST',
       body: JSON.stringify({
         role: 'telecaller',
         employeeCode: nextEmployeeCode,
-        managerId: profile?.role === 'manager' ? profile.uid : activeManagerObj.id,
+        managerId: defaultManagerId,
         ...data,
       }),
     });
@@ -731,8 +758,11 @@ export function App() {
     if (!profile) return;
     const targetManagerId =
       profile.role === 'manager' ? profile.uid : activeManagerObj.id;
+    const targetManager = managers.find((m) => m.id === targetManagerId);
+    const targetDept = normalizeDepartment(targetManager?.department);
     updateUserDocInDb(memberId, {
       managerId: targetManagerId,
+      ...(targetDept ? { department: targetDept } : {}),
       isActive: true,
       releasedAt: null,
     }).catch((err) => notifyError(err, 'Failed to add member to team'));
@@ -743,8 +773,13 @@ export function App() {
       month: 'short',
       year: 'numeric',
     });
+    const targetManager = managerId
+      ? managers.find((m) => m.id === managerId)
+      : undefined;
+    const targetDept = normalizeDepartment(targetManager?.department);
     updateUserDocInDb(memberId, {
       managerId,
+      ...(targetDept ? { department: targetDept } : {}),
       isActive: managerId ? true : false,
       releasedAt: managerId ? null : releasedLabel,
     }).catch((err) => notifyError(err, 'Failed to update manager assignment'));
@@ -775,7 +810,7 @@ export function App() {
 
   const handleConfirmBlockMember = () => {
     if (!pendingBlockMember) return;
-    apiRequest(`/api/users/${pendingBlockMember.id}/block`, {
+    return apiRequest(`/api/users/${pendingBlockMember.id}/block`, {
       method: 'POST',
       body: JSON.stringify({ isBlocked: !pendingBlockMember.isBlocked }),
     })
@@ -785,7 +820,7 @@ export function App() {
 
   const handleConfirmBlockManager = () => {
     if (!pendingBlockManager) return;
-    apiRequest(`/api/users/${pendingBlockManager.id}/block`, {
+    return apiRequest(`/api/users/${pendingBlockManager.id}/block`, {
       method: 'POST',
       body: JSON.stringify({ isBlocked: !pendingBlockManager.isBlocked }),
     })
@@ -1260,6 +1295,7 @@ export function App() {
                           lead={selectedLead}
                           onUpdateStatus={handleUpdateStatus}
                           onUpdateCategory={handleUpdateCategory}
+                          onUpdateContact={handleUpdateContact}
                           onSetFollowUp={handleSetFollowUp}
                           onAddCallNote={handleAddCallNote}
                           onClose={() => setIsTimelineOpen(false)}
@@ -1375,6 +1411,7 @@ export function App() {
                 allTelecallers={teamMembers}
                 allLeads={allLeads}
                 currentManagerId={activeManagerObj.id}
+                defaultDepartment={normalizeDepartment(activeManagerObj.department) ?? undefined}
                 nextEmployeeCode={nextEmployeeCode}
                 onSave={handleSaveMember}
                 onAddExisting={handleAddExistingMember}
@@ -1542,6 +1579,7 @@ export function App() {
                           lead={selectedLead}
                           onUpdateStatus={handleUpdateStatus}
                           onUpdateCategory={handleUpdateCategory}
+                          onUpdateContact={handleUpdateContact}
                           onSetFollowUp={handleSetFollowUp}
                           onAddCallNote={handleAddCallNote}
                           onClose={() => setIsTimelineOpen(false)}
@@ -1729,6 +1767,7 @@ export function App() {
                             lead={selectedLead}
                             onUpdateStatus={handleUpdateStatus}
                             onUpdateCategory={handleUpdateCategory}
+                            onUpdateContact={handleUpdateContact}
                             onSetFollowUp={handleSetFollowUp}
                             onAddCallNote={handleAddCallNote}
                             onClose={() => setIsTimelineOpen(false)}

@@ -10,8 +10,13 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { isFollowUpToday } from '../../lib/crmUtils';
-import type { Lead, ManagerProfile, TeamMember } from '../../types/crm';
+import {
+  CATEGORY_BADGE_STYLES,
+  LEAD_CATEGORIES,
+  isFollowUpToday,
+  normalizeDepartment,
+} from '../../lib/crmUtils';
+import type { Lead, LeadCategory, ManagerProfile, TeamMember } from '../../types/crm';
 
 interface AdminTeamPageProps {
   telecallers: TeamMember[];
@@ -50,6 +55,7 @@ export function AdminTeamPage({
   const [search, setSearch] = useState('');
   const [chip, setChip] = useState<TeamChip>(initialFilter);
   const [managerFilter, setManagerFilter] = useState<string>('all');
+  const [deptFilter, setDeptFilter] = useState<'All' | LeadCategory>('All');
 
   const managerMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -57,9 +63,19 @@ export function AdminTeamPage({
     return map;
   }, [managers]);
 
+  const managerDeptMap = useMemo(() => {
+    const map = new Map<string, LeadCategory | null>();
+    for (const m of managers) map.set(m.id, normalizeDepartment(m.department));
+    return map;
+  }, [managers]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return telecallers.filter((t) => {
+      const effectiveDept =
+        normalizeDepartment(t.department) ??
+        (t.managerId ? managerDeptMap.get(t.managerId) ?? null : null);
+      const matchesDept = deptFilter === 'All' || effectiveDept === deptFilter;
       const matchesManager =
         managerFilter === 'all' ||
         (managerFilter === 'unassigned'
@@ -80,9 +96,9 @@ export function AdminTeamPage({
         t.loginId.toLowerCase().includes(q) ||
         t.city.toLowerCase().includes(q) ||
         t.employeeCode.toLowerCase().includes(q);
-      return matchesManager && matchesChip && matchesSearch;
+      return matchesDept && matchesManager && matchesChip && matchesSearch;
     });
-  }, [telecallers, managerFilter, chip, search]);
+  }, [telecallers, managerFilter, chip, search, deptFilter, managerDeptMap]);
 
   const chips: TeamChip[] = [
     'All',
@@ -132,6 +148,20 @@ export function AdminTeamPage({
                 className="w-full rounded-full bg-[#f0f2f5] py-1.5 pl-9 pr-3 text-xs text-[#111b21] focus:outline-none focus:ring-2 focus:ring-[#00a884]/30"
               />
             </div>
+
+            <select
+              aria-label="Filter by department"
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value as 'All' | LeadCategory)}
+              className="shrink-0 rounded-full bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] focus:outline-none"
+            >
+              <option value="All">All Depts</option>
+              {LEAD_CATEGORIES.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
 
             <select
               aria-label="Filter by manager"
@@ -225,6 +255,22 @@ export function AdminTeamPage({
                           {member.name}
                         </h2>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const dept =
+                              normalizeDepartment(member.department) ??
+                              (member.managerId
+                                ? managerDeptMap.get(member.managerId) ?? null
+                                : null);
+                            return dept ? (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                  CATEGORY_BADGE_STYLES[dept]
+                                }`}
+                              >
+                                {dept}
+                              </span>
+                            ) : null;
+                          })()}
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                               member.experience === 'Experienced'

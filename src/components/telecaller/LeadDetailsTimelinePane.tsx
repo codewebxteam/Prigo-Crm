@@ -1,20 +1,24 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
   Building2,
   CalendarClock,
+  Check,
   CheckCircle2,
   Clock,
+  Loader2,
   MapPin,
   MessageCircle,
   NotebookPen,
+  Pencil,
   RefreshCw,
   Send,
   Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
+import { ContactAvatar } from '../common/ContactAvatar';
 import {
   CATEGORY_BADGE_STYLES,
   LEAD_CATEGORIES,
@@ -25,10 +29,14 @@ import type { Lead, LeadCategory, LeadStatus, TimelineEventType } from '../../ty
 
 interface LeadDetailsTimelinePaneProps {
   lead: Lead;
-  onUpdateStatus: (leadId: string, newStatus: LeadStatus) => void;
-  onUpdateCategory?: (leadId: string, newCategory: LeadCategory) => void;
-  onSetFollowUp: (leadId: string, dateTime: string) => void;
-  onAddCallNote: (leadId: string, note: string) => void;
+  onUpdateStatus: (leadId: string, newStatus: LeadStatus) => void | Promise<void>;
+  onUpdateCategory?: (leadId: string, newCategory: LeadCategory) => void | Promise<void>;
+  onUpdateContact?: (
+    leadId: string,
+    updates: { name: string; city: string; company: string }
+  ) => void | Promise<void>;
+  onSetFollowUp: (leadId: string, dateTime: string) => void | Promise<void>;
+  onAddCallNote: (leadId: string, note: string) => void | Promise<void>;
   onClose: () => void;
   onReassignClick?: () => void;
 }
@@ -52,6 +60,7 @@ export function LeadDetailsTimelinePane({
   lead,
   onUpdateStatus,
   onUpdateCategory,
+  onUpdateContact,
   onSetFollowUp,
   onAddCallNote,
   onClose,
@@ -59,18 +68,84 @@ export function LeadDetailsTimelinePane({
 }: LeadDetailsTimelinePaneProps) {
   const [noteInput, setNoteInput] = useState('');
   const [followUpInput, setFollowUpInput] = useState(lead.nextFollowUp ?? '');
+  const [editingContact, setEditingContact] = useState(false);
+  const [nameInput, setNameInput] = useState(lead.name);
+  const [cityInput, setCityInput] = useState(lead.city ?? '');
+  const [companyInput, setCompanyInput] = useState(lead.company ?? '');
+  const [savingContact, setSavingContact] = useState(false);
+  const [savingFollowUp, setSavingFollowUp] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [updatingKey, setUpdatingKey] = useState<string | null>(null);
+  const actionLockRef = useRef(false);
 
-  const handleNoteSubmit = (e: React.FormEvent) => {
+  const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = noteInput.trim();
-    if (!trimmed) return;
-    onAddCallNote(lead.id, trimmed);
-    setNoteInput('');
+    const cleanName = nameInput.trim();
+    if (!cleanName || !onUpdateContact || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setSavingContact(true);
+    try {
+      await onUpdateContact(lead.id, {
+        name: cleanName,
+        city: cityInput.trim(),
+        company: companyInput.trim(),
+      });
+      setEditingContact(false);
+    } finally {
+      actionLockRef.current = false;
+      setSavingContact(false);
+    }
   };
 
-  const handleFollowUpSave = () => {
-    if (!followUpInput) return;
-    onSetFollowUp(lead.id, followUpInput);
+  const handleNoteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = noteInput.trim();
+    if (!trimmed || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setSavingNote(true);
+    try {
+      await onAddCallNote(lead.id, trimmed);
+      setNoteInput('');
+    } finally {
+      actionLockRef.current = false;
+      setSavingNote(false);
+    }
+  };
+
+  const handleFollowUpSave = async () => {
+    if (!followUpInput || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setSavingFollowUp(true);
+    try {
+      await onSetFollowUp(lead.id, followUpInput);
+    } finally {
+      actionLockRef.current = false;
+      setSavingFollowUp(false);
+    }
+  };
+
+  const handleCategoryClick = async (cat: LeadCategory) => {
+    if (!onUpdateCategory || lead.category === cat || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setUpdatingKey(`cat:${cat}`);
+    try {
+      await onUpdateCategory(lead.id, cat);
+    } finally {
+      actionLockRef.current = false;
+      setUpdatingKey(null);
+    }
+  };
+
+  const handleStatusClick = async (status: LeadStatus) => {
+    if (lead.status === status || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setUpdatingKey(`st:${status}`);
+    try {
+      await onUpdateStatus(lead.id, status);
+    } finally {
+      actionLockRef.current = false;
+      setUpdatingKey(null);
+    }
   };
 
   return (
@@ -99,6 +174,86 @@ export function LeadDetailsTimelinePane({
       </div>
 
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+        {/* Contact Info / Save Contact Name */}
+        <div className="px-4 py-3.5">
+          {!editingContact ? (
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <ContactAvatar name={lead.name} phone={lead.phone} size="md" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-[#111b21]">{lead.name}</p>
+                  <p className="truncate text-xs text-[#667781]">{lead.phone}</p>
+                </div>
+              </div>
+              {onUpdateContact && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameInput(lead.name);
+                    setCityInput(lead.city ?? '');
+                    setCompanyInput(lead.company ?? '');
+                    setEditingContact(true);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#f0f2f5] px-2.5 py-1.5 text-[11px] font-semibold text-[#008069] transition hover:bg-[#e7fce3]"
+                >
+                  <Pencil className="h-3 w-3" />
+                  Save Name
+                </button>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSaveContact} className="space-y-2.5">
+              <p className="text-xs font-bold text-[#075E54]">Save Contact Details</p>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="Customer Name"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={cityInput}
+                  onChange={(e) => setCityInput(e.target.value)}
+                  placeholder="City"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={companyInput}
+                  onChange={(e) => setCompanyInput(e.target.value)}
+                  placeholder="Company"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingContact(false)}
+                  className="rounded-lg bg-[#f0f2f5] px-3 py-1.5 text-[11px] font-semibold text-[#54656f]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!nameInput.trim() || savingContact}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#008069] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#075E54] disabled:bg-slate-300"
+                >
+                  {savingContact ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Check className="h-3 w-3" />
+                  )}
+                  {savingContact ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
         {onReassignClick && (
           <div className="flex items-center justify-between gap-2 px-4 py-3">
             <div className="min-w-0 text-xs">
@@ -140,22 +295,24 @@ export function LeadDetailsTimelinePane({
               <p className="mb-1.5 block text-xs font-semibold text-slate-700">
                 Lead Category
               </p>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {LEAD_CATEGORIES.map((cat) => {
                   const isActive = lead.category === cat;
                   return (
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => {
-                        if (!isActive) onUpdateCategory(lead.id, cat);
-                      }}
-                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold ring-1 ring-inset transition ${
+                      disabled={Boolean(updatingKey)}
+                      onClick={() => handleCategoryClick(cat)}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold ring-1 ring-inset transition disabled:opacity-70 ${
                         isActive
                           ? CATEGORY_BADGE_STYLES[cat]
                           : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
                       }`}
                     >
+                      {updatingKey === `cat:${cat}` && (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      )}
                       {cat}
                     </button>
                   );
@@ -178,17 +335,20 @@ export function LeadDetailsTimelinePane({
                   <button
                     key={status}
                     type="button"
-                    onClick={() => {
-                      if (!isActive) onUpdateStatus(lead.id, status);
-                    }}
-                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition ${
+                    disabled={Boolean(updatingKey)}
+                    onClick={() => handleStatusClick(status)}
+                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition disabled:opacity-70 ${
                       isActive
                         ? STATUS_BADGE_STYLES[status]
                         : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
                     }`}
                   >
                     <span>{status}</span>
-                    {isActive && <CheckCircle2 className="h-3.5 w-3.5" />}
+                    {updatingKey === `st:${status}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      isActive && <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 );
               })}
@@ -213,10 +373,11 @@ export function LeadDetailsTimelinePane({
               <button
                 type="button"
                 onClick={handleFollowUpSave}
-                disabled={!followUpInput}
-                className="rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
+                disabled={!followUpInput || savingFollowUp}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
               >
-                Save
+                {savingFollowUp && <Loader2 className="h-3 w-3 animate-spin" />}
+                {savingFollowUp ? 'Saving...' : 'Save'}
               </button>
             </div>
           </div>
@@ -240,11 +401,15 @@ export function LeadDetailsTimelinePane({
           />
           <button
             type="submit"
-            disabled={!noteInput.trim()}
+            disabled={!noteInput.trim() || savingNote}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#00a884] px-3 py-2 text-xs font-semibold text-white hover:bg-[#008069] disabled:cursor-not-allowed disabled:bg-slate-300"
           >
-            <NotebookPen className="h-3.5 w-3.5" />
-            Log Note to Timeline
+            {savingNote ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <NotebookPen className="h-3.5 w-3.5" />
+            )}
+            {savingNote ? 'Saving Note...' : 'Log Note to Timeline'}
           </button>
         </form>
 

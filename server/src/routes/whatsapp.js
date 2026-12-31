@@ -2,13 +2,20 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { config, isImageKitConfigured, isWhatsAppConfigured } from '../config.js';
 import { adminDb, FieldValue, isAdminInitialized, Timestamp } from '../firebaseAdmin.js';
-import { canAccessLead, requireAuth } from '../middleware/auth.js';
+import { canAccessLead, requireAuth, requireRole } from '../middleware/auth.js';
 import { uploadBufferToImageKit } from '../services/imagekitService.js';
-import { pickRoundRobinTelecaller } from '../services/roundRobin.js';
 import {
+  getUserEffectiveDepartment,
+  pickRoundRobinTelecaller,
+} from '../services/roundRobin.js';
+import {
+  createMetaTemplate,
+  deleteMetaTemplate,
   downloadIncomingWhatsAppMedia,
   formatDisplayPhone,
   formatFileSize,
+  getMetaBillingAnalytics,
+  listMetaTemplates,
   normalizeIndianPhone,
   sendWhatsAppMedia,
   sendWhatsAppTemplate,
@@ -25,13 +32,12 @@ function getTodayDateKey() {
   return `${y}-${m}-${d}`;
 }
 
-const VALID_CATEGORIES = ['Solar', 'RO', 'Water Plant'];
+const VALID_CATEGORIES = ['Solar', 'RO'];
 
 function normalizeCategory(raw) {
   const clean = String(raw || '').trim().toLowerCase();
-  if (clean === 'solar') return 'Solar';
-  if (clean === 'ro') return 'RO';
-  if (clean === 'water plant' || clean === 'waterplant') return 'Water Plant';
+  if (clean === 'solar' || clean.includes('solar')) return 'Solar';
+  if (clean === 'ro' || /\bro\b/.test(clean) || clean.includes('purifier')) return 'RO';
   return null;
 }
 
@@ -45,17 +51,21 @@ function detectCategoryFromIncoming(text, referral) {
     .join(' ')
     .toLowerCase();
 
-  // Check more specific "water plant" first before "ro"
-  if (/water\s*plant|mineral\s*water|bottling\s*plant|commercial\s*ro\s*plant|stp|etp|wtp|lph/.test(combined)) {
-    return 'Water Plant';
-  }
-  if (/solar|panel|inverter|rooftop|on[\s-]?grid|off[\s-]?grid|hybrid|\b\d+\s*kw\b|pm\s*surya/.test(combined)) {
+  if (/solar|panel|inverter|rooftop|on[\s-]?grid|off[\s-]?grid|hybrid|\b\d+\s*kw\b|pm\s*surya|सोलर|पैनल|सूर्य/.test(combined)) {
     return 'Solar';
   }
-  if (/\bro\b|purifier|water\s*filter|alkaline|kent|uv\s*uf|domestic\s*ro/.test(combined)) {
+  if (/\bro\b|purifier|water\s*filter|alkaline|kent|uv\s*uf|commercial\s*ro|water\s*purification|आरओ|आर\.?\s*ओ\.?|वाटर\s*फिल्टर/.test(combined)) {
     return 'RO';
   }
   return null;
+}
+
+function isPlaceholderLeadName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return true;
+  const lower = clean.toLowerCase();
+  if (lower === 'whatsapp lead' || lower === 'new contact') return true;
+  return !/\p{L}/u.test(clean);
 }
 
 function mapWaMediaType(msgType) {
@@ -116,13 +126,18 @@ whatsappRouter.post('/webhook', async (req, res) => {
           contacts.map((c) => [normalizeIndianPhone(c.wa_id), c.profile?.name || ''])
         );
 
-        // Delivery status updates (sent / delivered / read)
+        // Delivery status updates (sent / delivered / read / failed)
+        const statusRank = { sent: 1, delivered: 2, read: 3 };
         const statuses = value.statuses || [];
         for (const st of statuses) {
           const wamid = st?.id;
           const status = st?.status;
           const recipientPhone = normalizeIndianPhone(st?.recipient_id);
-          if (!wamid || !['sent', 'delivered', 'read'].includes(status) || !recipientPhone) {
+          if (
+            !wamid ||
+            !(statusRank[status] || status === 'failed') ||
+            !recipientPhone
+          ) {
             continue;
           }
           const leadSnap = await adminDb
@@ -131,10 +146,58 @@ whatsappRouter.post('/webhook', async (req, res) => {
             .limit(1)
             .get();
           if (leadSnap.empty) continue;
-          const msgRef = leadSnap.docs[0].ref.collection('messages').doc(wamid);
+          const leadDoc = leadSnap.docs[0];
+          const leadInfo = leadDoc.data();
+
+          const errObj = Array.isArray(st?.errors) ? st.errors[0] : null;
+          const errCode = errObj?.code;
+          const errReason =
+            status === 'failed'
+              ? errCode === 131047
+                ? '24h window closed — send an approved Template instead.'
+                : errObj?.error_data?.details ||
+                  errObj?.message ||
+                  errObj?.title ||
+                  `Delivery failed by Meta${errCode ? ` (#${errCode})` : ''}`
+              : null;
+
+          const msgRef = leadDoc.ref.collection('messages').doc(wamid);
           const msgDoc = await msgRef.get();
           if (msgDoc.exists) {
-            await msgRef.update({ deliveryStatus: status });
+            if (status === 'failed') {
+              await msgRef.update({
+                deliveryStatus: 'failed',
+                deliveryError: errReason,
+              });
+            } else {
+              const curRank = statusRank[msgDoc.data()?.deliveryStatus] || 0;
+              if (statusRank[status] >= curRank) {
+                await msgRef.update({ deliveryStatus: status, deliveryError: null });
+              }
+            }
+          }
+          if (leadInfo?.lastMessageWamid === wamid) {
+            if (status === 'failed') {
+              await leadDoc.ref.update({ lastMessageDeliveryStatus: 'failed' });
+            } else {
+              const curLeadRank = statusRank[leadInfo?.lastMessageDeliveryStatus] || 0;
+              if (statusRank[status] >= curLeadRank) {
+                await leadDoc.ref.update({ lastMessageDeliveryStatus: status });
+              }
+            }
+          }
+          if (status === 'failed') {
+            console.warn(
+              `[Webhook] Message failed (${wamid}) -> ${recipientPhone}: ${errReason}`
+            );
+            await leadDoc.ref.collection('timeline').add({
+              type: 'whatsapp_out',
+              title: 'WhatsApp Delivery Failed',
+              description: errReason,
+              actor: 'Meta Cloud API',
+              actorId: 'system',
+              createdAt: FieldValue.serverTimestamp(),
+            });
           }
         }
 
@@ -146,8 +209,9 @@ whatsappRouter.post('/webhook', async (req, res) => {
           const wamid = msg?.id;
           if (!phoneNormalized || !wamid) continue;
 
+          const waProfileName = String(contactNameMap.get(phoneNormalized) || '').trim();
           const profileName =
-            contactNameMap.get(phoneNormalized) || formatDisplayPhone(fromRaw) || 'WhatsApp Lead';
+            waProfileName || formatDisplayPhone(fromRaw) || 'WhatsApp Lead';
           const leadQuery = await adminDb
             .collection('leads')
             .where('phoneNormalized', '==', phoneNormalized)
@@ -165,7 +229,7 @@ whatsappRouter.post('/webhook', async (req, res) => {
           );
 
           if (leadQuery.empty) {
-            const owner = await pickRoundRobinTelecaller();
+            const owner = await pickRoundRobinTelecaller(detectedCategory);
             leadRef = adminDb.collection('leads').doc();
             leadData = {
               name: profileName,
@@ -200,8 +264,12 @@ whatsappRouter.post('/webhook', async (req, res) => {
             await leadRef.set(leadData);
             await leadRef.collection('timeline').add({
               type: 'assigned',
-              title: 'Lead Auto-Assigned (Round-Robin)',
-              description: `New WhatsApp enquiry assigned to ${owner.name}.`,
+              title: detectedCategory
+                ? `Auto-Assigned (${detectedCategory} Round-Robin)`
+                : 'Lead Auto-Assigned (Round-Robin)',
+              description: detectedCategory
+                ? `New ${detectedCategory} WhatsApp enquiry assigned to ${owner.name}.`
+                : `New WhatsApp enquiry assigned to ${owner.name}.`,
               actor: 'Prigo Round-Robin',
               actorId: 'system',
               createdAt: FieldValue.serverTimestamp(),
@@ -285,10 +353,16 @@ whatsappRouter.post('/webhook', async (req, res) => {
             text.trim() ||
             (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'New message');
 
+          const shouldUpdateLeadName =
+            Boolean(waProfileName) && isPlaceholderLeadName(leadData.name);
+          const effectiveLeadName = shouldUpdateLeadName
+            ? waProfileName
+            : leadData.name || profileName;
+
           await msgRef.set({
             sender: 'customer',
             senderId: null,
-            senderName: leadData.name || profileName,
+            senderName: effectiveLeadName,
             type: msgType,
             text: text || null,
             attachment,
@@ -299,15 +373,56 @@ whatsappRouter.post('/webhook', async (req, res) => {
             ),
           });
 
-          await leadRef.update({
+          const leadUpdate = {
+            ...(shouldUpdateLeadName ? { name: waProfileName } : {}),
             unreadCount: FieldValue.increment(1),
             lastMessagePreview: preview.slice(0, 120),
+            lastMessageSender: 'customer',
+            lastMessageDeliveryStatus: null,
+            lastMessageWamid: wamid,
             lastActivityAt: FieldValue.serverTimestamp(),
             lastCustomerMsgAt: FieldValue.serverTimestamp(),
-            ...(!leadData.category && detectedCategory
-              ? { category: detectedCategory }
-              : {}),
-          });
+          };
+
+          // If a previously unclassified "New" lead reveals Solar/RO in a follow-up message,
+          // tag its category and route it to that department's Round-Robin pool if owner differs.
+          let autoRoutedNote = null;
+          if (!leadData.category && detectedCategory) {
+            leadUpdate.category = detectedCategory;
+            leadUpdate.tags = FieldValue.arrayUnion(detectedCategory);
+            if (leadData.status === 'New') {
+              const currentOwnerDept = await getUserEffectiveDepartment(
+                leadData.assignedToId
+              );
+              if (currentOwnerDept !== detectedCategory) {
+                const nextOwner = await pickRoundRobinTelecaller(detectedCategory);
+                if (nextOwner.uid !== 'unassigned' && nextOwner.uid !== leadData.assignedToId) {
+                  const prevOwnerName = leadData.assignedToName || 'Previous Owner';
+                  leadUpdate.assignedToId = nextOwner.uid;
+                  leadUpdate.assignedToName = nextOwner.name;
+                  leadUpdate.managerId = nextOwner.managerId;
+                  autoRoutedNote = {
+                    from: prevOwnerName,
+                    to: nextOwner.name,
+                    dept: detectedCategory,
+                  };
+                }
+              }
+            }
+          }
+
+          await leadRef.update(leadUpdate);
+
+          if (autoRoutedNote) {
+            await leadRef.collection('timeline').add({
+              type: 'reassigned',
+              title: `Auto-Routed to ${autoRoutedNote.dept} Team`,
+              description: `Customer mentioned ${autoRoutedNote.dept}. Reassigned from ${autoRoutedNote.from} to ${autoRoutedNote.to} (Round-Robin).`,
+              actor: 'Prigo Round-Robin',
+              actorId: 'system',
+              createdAt: FieldValue.serverTimestamp(),
+            });
+          }
 
           await leadRef.collection('timeline').add({
             type: 'whatsapp_in',
@@ -316,7 +431,7 @@ whatsappRouter.post('/webhook', async (req, res) => {
                 ? 'Customer WhatsApp Message'
                 : `Customer Sent ${msgType.toUpperCase()}`,
             description: preview.slice(0, 300),
-            actor: leadData.name || profileName,
+            actor: effectiveLeadName,
             actorId: 'customer',
             createdAt: FieldValue.serverTimestamp(),
           });
@@ -408,6 +523,9 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
     await leadRef.update({
       unreadCount: 0,
       lastMessagePreview: preview.slice(0, 120),
+      lastMessageSender: 'telecaller',
+      lastMessageDeliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+      lastMessageWamid: wamid,
       lastActivityAt: FieldValue.serverTimestamp(),
       // Auto-pause AI when a human replies
       aiEnabled: false,
@@ -531,6 +649,9 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
         await leadRef.update({
           unreadCount: 0,
           lastMessagePreview: preview.slice(0, 120),
+          lastMessageSender: 'telecaller',
+          lastMessageDeliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+          lastMessageWamid: wamid,
           lastActivityAt: FieldValue.serverTimestamp(),
           aiEnabled: false,
         });
@@ -700,17 +821,30 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
 
     if (mode === 'template' && String(templateName || '').trim()) {
       const cleanTemplate = String(templateName).trim();
+      const rawParams = Array.isArray(bodyParams)
+        ? bodyParams.map((v) => String(v || '').trim()).filter(Boolean)
+        : [];
+      const savedLeadName = !isPlaceholderLeadName(leadData.name)
+        ? String(leadData.name).trim()
+        : '';
+      const resolvedParams =
+        rawParams.length > 0
+          ? rawParams.map((v, idx) =>
+              idx === 0 && v.toLowerCase() === 'customer' && savedLeadName
+                ? savedLeadName
+                : v
+            )
+          : [];
+
       const result = await sendWhatsAppTemplate({
         to: recipientTo,
         templateName: cleanTemplate,
         languageCode: String(languageCode || 'en_US').trim(),
-        bodyParams,
+        bodyParams: resolvedParams,
       });
       wamid = result.wamid;
       deliveredViaMeta = true;
-      const paramList = Array.isArray(bodyParams)
-        ? bodyParams.map((v) => String(v || '').trim()).filter(Boolean)
-        : [];
+      const paramList = resolvedParams;
       messagePreview =
         paramList.length > 0
           ? `[Template: ${cleanTemplate}] ${paramList.join(' • ')}`
@@ -729,6 +863,9 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
       });
       await leadRef.update({
         lastMessagePreview: messagePreview.slice(0, 120),
+        lastMessageSender: 'telecaller',
+        lastMessageDeliveryStatus: 'sent',
+        lastMessageWamid: wamid,
         lastActivityAt: FieldValue.serverTimestamp(),
         unreadCount: 0,
       });
@@ -763,6 +900,9 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
       });
       await leadRef.update({
         lastMessagePreview: cleanText.slice(0, 120),
+        lastMessageSender: 'telecaller',
+        lastMessageDeliveryStatus: 'sent',
+        lastMessageWamid: wamid,
         lastActivityAt: FieldValue.serverTimestamp(),
         unreadCount: 0,
       });
@@ -787,6 +927,174 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
     console.error('[StartChat] Error:', err);
     return res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to start chat',
+    });
+  }
+});
+
+// 6. Meta WhatsApp Message Templates Management (list for all roles; create/delete for Admin)
+whatsappRouter.get('/templates', requireAuth, async (req, res) => {
+  try {
+    const status = req.query.status ? String(req.query.status) : undefined;
+    const templates = await listMetaTemplates({ status });
+    return res.json({ ok: true, templates });
+  } catch (err) {
+    console.error('[MetaTemplates:List] Error:', err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load Meta templates',
+    });
+  }
+});
+
+whatsappRouter.post('/templates', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const {
+      name,
+      category = 'MARKETING',
+      language = 'en_US',
+      headerText = '',
+      bodyText = '',
+      footerText = '',
+      sampleValues = [],
+    } = req.body || {};
+
+    const created = await createMetaTemplate({
+      name,
+      category,
+      language,
+      headerText,
+      bodyText,
+      footerText,
+      sampleValues,
+    });
+    return res.status(201).json({ ok: true, template: created });
+  } catch (err) {
+    console.error('[MetaTemplates:Create] Error:', err);
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to submit template to Meta',
+    });
+  }
+});
+
+whatsappRouter.delete('/templates/:name', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const hsmId = req.query.hsmId ? String(req.query.hsmId) : undefined;
+    const result = await deleteMetaTemplate({
+      name: String(req.params.name || ''),
+      hsmId,
+    });
+    return res.json(result);
+  } catch (err) {
+    console.error('[MetaTemplates:Delete] Error:', err);
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to delete Meta template',
+    });
+  }
+});
+
+// 7. WhatsApp Billing Analytics (Real Meta spend + backend-only manual recharge ledger)
+const META_BILLING_URL =
+  'https://business.facebook.com/latest/billing_hub/accounts/details/?asset_id=1047994277733655&business_id=2463176240876924&payment_account_id=2197108710901766&placement=BILLING_HUB&payment_method_id=';
+
+whatsappRouter.get('/billing', requireAuth, requireRole('admin'), async (_req, res) => {
+  try {
+    const ledgerSnap = await adminDb
+      .collection('wallet_ledger')
+      .orderBy('createdAt', 'desc')
+      .limit(20)
+      .get();
+
+    const topups = ledgerSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        amount: Number(data.amount || 0),
+        note: data.note || '',
+        createdBy: data.createdByName || 'Admin',
+        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
+        tsUnix: data.createdAt?.toMillis?.()
+          ? Math.floor(data.createdAt.toMillis() / 1000)
+          : null,
+      };
+    });
+
+    const totalToppedUp =
+      Math.round(topups.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+
+    // Fetch last 30 days analytics for live spend card
+    const analytics30d = await getMetaBillingAnalytics();
+
+    // If recharges were logged, also compute tracked spend since earliest logged topup
+    const validTs = topups.map((t) => t.tsUnix).filter((v) => typeof v === 'number');
+    let trackedSpend = analytics30d.totalCost;
+    if (validTs.length > 0) {
+      const earliestTopupDay = Math.min(...validTs) - 86400;
+      const thirtyDaysAgo = Math.floor(Date.now() / 1000) - 30 * 86400;
+      if (earliestTopupDay < thirtyDaysAgo) {
+        const lifetimeAnalytics = await getMetaBillingAnalytics({
+          startUnix: earliestTopupDay,
+        });
+        trackedSpend = lifetimeAnalytics.totalCost;
+      }
+    }
+
+    const estimatedBalance =
+      totalToppedUp > 0
+        ? Math.round((totalToppedUp - trackedSpend) * 100) / 100
+        : null;
+
+    return res.json({
+      ok: true,
+      metaBillingUrl: META_BILLING_URL,
+      analytics: analytics30d,
+      wallet: {
+        totalToppedUp,
+        trackedSpend: Math.round(trackedSpend * 100) / 100,
+        estimatedBalance,
+        topups: topups.map(({ tsUnix: _ts, ...rest }) => rest),
+      },
+    });
+  } catch (err) {
+    console.error('[Billing] Error:', err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load Meta billing analytics',
+    });
+  }
+});
+
+whatsappRouter.post('/wallet/topup', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount);
+    const note = String(req.body?.note || '').trim().slice(0, 120);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
+      return res.status(400).json({ error: 'Enter a valid recharge amount between ₹1 and ₹10,00,000' });
+    }
+    const cleanAmount = Math.round(amount * 100) / 100;
+    const ref = await adminDb.collection('wallet_ledger').add({
+      amount: cleanAmount,
+      note: note || 'Meta Billing Hub recharge',
+      createdByUid: req.crmUser.uid,
+      createdByName: req.crmUser.name || 'Admin',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return res.status(201).json({ ok: true, id: ref.id, amount: cleanAmount });
+  } catch (err) {
+    console.error('[WalletTopup] Error:', err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to record recharge',
+    });
+  }
+});
+
+whatsappRouter.delete('/wallet/topup/:id', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Entry ID required' });
+    await adminDb.collection('wallet_ledger').doc(id).delete();
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[WalletTopup:Delete] Error:', err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to delete recharge entry',
     });
   }
 });

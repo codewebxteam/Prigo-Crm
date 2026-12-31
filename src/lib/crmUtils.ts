@@ -6,19 +6,25 @@ import type {
   TelecallerSettings,
 } from '../types/crm';
 
-export const LEAD_CATEGORIES: LeadCategory[] = ['Solar', 'RO', 'Water Plant'];
+export const LEAD_CATEGORIES: LeadCategory[] = ['Solar', 'RO'];
 
 export const CATEGORY_BADGE_STYLES: Record<LeadCategory, string> = {
   Solar: 'bg-amber-50 text-amber-800 ring-amber-600/25',
   RO: 'bg-cyan-50 text-cyan-800 ring-cyan-600/25',
-  'Water Plant': 'bg-blue-50 text-blue-800 ring-blue-600/25',
 };
 
 export const CATEGORY_BAR_COLORS: Record<LeadCategory, string> = {
   Solar: 'bg-amber-500',
   RO: 'bg-cyan-500',
-  'Water Plant': 'bg-blue-600',
 };
+
+export function normalizeDepartment(raw?: string | null): LeadCategory | null {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === 'solar' || clean.includes('solar')) return 'Solar';
+  if (clean === 'ro' || /\bro\b/.test(clean) || clean.includes('purifier')) return 'RO';
+  return null;
+}
 
 export const LEAD_STATUSES: LeadStatus[] = [
   'New',

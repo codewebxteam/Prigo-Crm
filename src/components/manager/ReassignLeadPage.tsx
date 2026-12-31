@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowLeft, ArrowLeftRight, CheckCircle2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, ArrowLeftRight, CheckCircle2, Loader2 } from 'lucide-react';
 import { STATUS_BADGE_STYLES } from '../../lib/crmUtils';
 import type { Lead, TeamMember } from '../../types/crm';
 
@@ -7,7 +7,7 @@ interface ReassignLeadPageProps {
   lead: Lead;
   teamMembers: TeamMember[];
   leadCountsByOwner: Record<string, number>;
-  onConfirm: (leadId: string, toMemberId: string, note: string) => void;
+  onConfirm: (leadId: string, toMemberId: string, note: string) => void | Promise<void>;
   onBack: () => void;
 }
 
@@ -21,15 +21,24 @@ export function ReassignLeadPage({
   const candidates = teamMembers.filter((m) => m.id !== lead.assignedToId);
   const [targetId, setTargetId] = useState(candidates[0]?.id ?? '');
   const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const resolvedTargetId = candidates.some((m) => m.id === targetId)
     ? targetId
     : (candidates[0]?.id ?? '');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resolvedTargetId) return;
-    onConfirm(lead.id, resolvedTargetId, note.trim());
+    if (!resolvedTargetId || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await onConfirm(lead.id, resolvedTargetId, note.trim());
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -149,18 +158,28 @@ export function ReassignLeadPage({
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={onBack}
-              className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5]"
+              className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5] disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={!resolvedTargetId}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:bg-slate-300"
+              disabled={!resolvedTargetId || saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              Confirm Reassign
+              {saving ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Reassigning...
+                </>
+              ) : (
+                <>
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  Confirm Reassign
+                </>
+              )}
             </button>
           </div>
         </form>

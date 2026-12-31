@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   MapPin,
   RefreshCw,
   Send,
@@ -16,12 +17,16 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { generateManagerLoginId } from '../../lib/crmUtils';
 import {
+  CATEGORY_BADGE_STYLES,
+  LEAD_CATEGORIES,
   buildCredentialsShareText,
+  generateManagerLoginId,
+  normalizeDepartment,
   normalizePhone,
 } from '../../lib/crmUtils';
 import type {
+  LeadCategory,
   ManagerPermissions,
   ManagerProfile,
   TeamMember,
@@ -84,8 +89,8 @@ export function OnboardManagerPage({
   const [name, setName] = useState(editingManager?.name ?? '');
   const [phone, setPhone] = useState(editingManager?.phone ?? '');
   const [email, setEmail] = useState(editingManager?.email ?? '');
-  const [department, setDepartment] = useState(
-    editingManager?.department ?? 'Inside Sales — West'
+  const [department, setDepartment] = useState<LeadCategory>(
+    normalizeDepartment(editingManager?.department) ?? 'Solar'
   );
   const [city, setCity] = useState(editingManager?.city ?? '');
   const [whatsappNumber, setWhatsappNumber] = useState(
@@ -114,6 +119,8 @@ export function OnboardManagerPage({
     []
   );
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const duplicateManager = useMemo(() => {
     const norm = normalizePhone(phone);
@@ -154,12 +161,14 @@ export function OnboardManagerPage({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !password.trim() || duplicateManager) return;
+    if (!name.trim() || !phone.trim() || !password.trim() || duplicateManager || savingRef.current) return;
 
     const assignedList = unassignedTelecallers.filter((m) =>
       selectedMemberIds.includes(m.id)
     );
 
+    savingRef.current = true;
+    setSaving(true);
     try {
       const saved = await onSave({
         name: name.trim(),
@@ -167,7 +176,7 @@ export function OnboardManagerPage({
         email:
           email.trim() ||
           `${name.trim().toLowerCase().replace(/\s+/g, '.')}@prigocrm.in`,
-        department: department.trim() || 'Inside Sales',
+        department,
         city: city.trim() || 'India',
         whatsappNumber: whatsappNumber.trim() || phone.trim(),
         shift: shift.trim() || '9:30 AM – 6:30 PM',
@@ -187,6 +196,9 @@ export function OnboardManagerPage({
       }
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Failed to save manager');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -403,20 +415,29 @@ export function OnboardManagerPage({
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label
-                      htmlFor="mg-form-dept"
-                      className="mb-1 block text-xs font-semibold text-[#54656f]"
-                    >
-                      Team / Region
-                    </label>
-                    <input
-                      id="mg-form-dept"
-                      type="text"
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="e.g. Inside Sales — West"
-                      className="w-full rounded-xl border border-[#e9edef] bg-[#f8fafb] px-3 py-2 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none"
-                    />
+                    <p className="mb-1 block text-xs font-semibold text-[#54656f]">
+                      Department (Lead Routing) *
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {LEAD_CATEGORIES.map((dept) => {
+                        const active = department === dept;
+                        return (
+                          <button
+                            key={dept}
+                            type="button"
+                            onClick={() => setDepartment(dept)}
+                            className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ring-1 ring-inset transition ${
+                              active
+                                ? CATEGORY_BADGE_STYLES[dept]
+                                : 'bg-[#f8fafb] text-[#54656f] ring-[#e9edef] hover:bg-[#f0f2f5]'
+                            }`}
+                          >
+                            {active && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                            {dept}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
                     <label
@@ -543,6 +564,9 @@ export function OnboardManagerPage({
                                 {m.name}
                               </p>
                               <p className="truncate text-[10px] text-[#667781]">
+                                {normalizeDepartment(m.department)
+                                  ? `${normalizeDepartment(m.department)} • `
+                                  : ''}
                                 {m.experience} • {m.city}
                               </p>
                             </div>
@@ -699,18 +723,28 @@ export function OnboardManagerPage({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={onBack}
-                  className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5]"
+                  className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#111b21] ring-1 ring-[#e9edef] hover:bg-[#f0f2f5] disabled:opacity-60"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={Boolean(duplicateManager)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#075E54] disabled:bg-slate-300"
+                  disabled={Boolean(duplicateManager) || saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#008069] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
                 >
-                  <ShieldCheck className="h-4 w-4" />
-                  {editingManager ? 'Save Manager' : 'Appoint Manager'}
+                  {saving ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-4 w-4" />
+                      {editingManager ? 'Save Manager' : 'Appoint Manager'}
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -743,7 +777,7 @@ export function OnboardManagerPage({
                       <BadgeCheck className="h-4 w-4 shrink-0 text-[#008069]" />
                     </div>
                     <p className="truncate text-xs text-[#667781]">
-                      {department.trim() || 'Inside Sales'}
+                      {department} Department
                     </p>
                     {city.trim() && (
                       <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#667781]">

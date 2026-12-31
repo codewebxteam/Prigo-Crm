@@ -113,6 +113,8 @@ function mapLeadDoc(d: QueryDocumentSnapshot): Lead {
     managerId: data.managerId ?? null,
     unreadCount: Number(data.unreadCount || 0),
     lastMessagePreview: data.lastMessagePreview || '',
+    lastMessageSender: data.lastMessageSender || undefined,
+    lastMessageDeliveryStatus: data.lastMessageDeliveryStatus || undefined,
     lastActivityAt: formatShortTime(data.lastActivityAt),
     createdAt: toDateKey(data.createdAt, data.createdDateKey),
     convertedAt: data.convertedAt || undefined,
@@ -136,6 +138,7 @@ function mapMessageDoc(d: QueryDocumentSnapshot): ChatMessage {
     attachment: data.attachment || undefined,
     timestamp: formatShortTime(data.createdAt),
     deliveryStatus: data.deliveryStatus || undefined,
+    deliveryError: data.deliveryError || undefined,
   };
 }
 
@@ -392,6 +395,30 @@ export async function updateLeadCategoryInDb(
     type: 'status_change',
     title: `Category Updated: ${oldCategory ?? 'Unset'} → ${newCategory}`,
     description: `Lead category changed to ${newCategory}.`,
+    actor,
+    actorId,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function updateLeadContactInDb(
+  leadId: string,
+  updates: { name: string; city?: string; company?: string },
+  actor: string,
+  actorId: string
+): Promise<void> {
+  const cleanName = updates.name.trim();
+  const cleanCity = (updates.city ?? '').trim();
+  const cleanCompany = (updates.company ?? '').trim();
+  await updateDoc(doc(db, 'leads', leadId), {
+    name: cleanName,
+    city: cleanCity,
+    company: cleanCompany,
+  });
+  await addDoc(collection(db, 'leads', leadId, 'timeline'), {
+    type: 'call_note',
+    title: 'Contact Saved / Updated',
+    description: [cleanName, cleanCity, cleanCompany].filter(Boolean).join(' • '),
     actor,
     actorId,
     createdAt: serverTimestamp(),

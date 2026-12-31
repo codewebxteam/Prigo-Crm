@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowLeftRight,
+  Check,
   CheckCheck,
   Clock,
   FileText,
@@ -14,6 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { ContactAvatar } from '../common/ContactAvatar';
 import { formatFileSize } from '../../lib/crmUtils';
 import type {
   Lead,
@@ -61,6 +64,7 @@ export function WhatsAppChatPane({
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const sendingRef = useRef(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
 
@@ -95,8 +99,9 @@ export function WhatsAppChatPane({
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = messageText.trim();
-    if ((!trimmed && !stagedAttachment) || sending) return;
+    if ((!trimmed && !stagedAttachment) || sendingRef.current) return;
 
+    sendingRef.current = true;
     setSending(true);
     setSendError(null);
     try {
@@ -113,6 +118,7 @@ export function WhatsAppChatPane({
     } catch (err) {
       setSendError(err instanceof Error ? err.message : 'Failed to send message');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -142,14 +148,12 @@ export function WhatsAppChatPane({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-xs font-bold text-white lg:bg-[#dfe5e7] lg:text-[#54656f]">
-            {lead.name
-              .split(' ')
-              .map((p) => p[0])
-              .slice(0, 2)
-              .join('')
-              .toUpperCase()}
-          </div>
+          <ContactAvatar
+            name={lead.name}
+            phone={lead.phone}
+            size="md"
+            className="ring-1 ring-white/25 lg:ring-black/5"
+          />
           <div className="min-w-0">
             <h2 className="truncate text-[15px] font-semibold leading-tight">
               {lead.name}
@@ -304,14 +308,34 @@ export function WhatsAppChatPane({
 
                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
                   <span>{msg.timestamp}</span>
-                  {isOutgoing && (
-                    <CheckCheck
-                      className={`h-3.5 w-3.5 ${
-                        msg.deliveryStatus === 'read' ? 'text-[#53bdeb]' : 'text-[#667781]'
-                      }`}
-                    />
-                  )}
+                  {isOutgoing &&
+                    (msg.deliveryStatus === 'failed' ? (
+                      <AlertCircle
+                        className="h-3.5 w-3.5 text-rose-600"
+                        aria-label="Failed to deliver"
+                      />
+                    ) : msg.deliveryStatus === 'read' ? (
+                      <CheckCheck
+                        className="h-3.5 w-3.5 text-[#53bdeb]"
+                        aria-label="Read"
+                      />
+                    ) : msg.deliveryStatus === 'delivered' ? (
+                      <CheckCheck
+                        className="h-3.5 w-3.5 text-[#667781]"
+                        aria-label="Delivered"
+                      />
+                    ) : (
+                      <Check
+                        className="h-3.5 w-3.5 text-[#667781]"
+                        aria-label="Sent"
+                      />
+                    ))}
                 </div>
+                {isOutgoing && msg.deliveryStatus === 'failed' && (
+                  <p className="mt-1 rounded-md bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-700">
+                    Not delivered: {msg.deliveryError || 'Send an approved Template for new numbers (24h window).'}
+                  </p>
+                )}
               </div>
             </div>
           );

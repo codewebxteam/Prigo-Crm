@@ -12,6 +12,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { MetaTemplatesSection } from './MetaTemplatesSection';
+import { WhatsAppWalletSection } from './WhatsAppWalletSection';
 import type {
   AdminSettings,
   QuickReplyTemplate,
@@ -270,6 +272,12 @@ export function AdminSettingsPage({
               </div>
             </div>
           </section>
+
+          {/* WhatsApp Wallet & Live Meta Spend */}
+          <WhatsAppWalletSection />
+
+          {/* Meta WhatsApp Message Templates (Submit & Live Status) */}
+          <MetaTemplatesSection />
 
           {/* Round-Robin & System Rules */}
           <section className="rounded-2xl border border-[#e9edef] bg-white p-5 shadow-2xs">

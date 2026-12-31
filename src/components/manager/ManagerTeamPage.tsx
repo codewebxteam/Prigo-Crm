@@ -8,7 +8,11 @@ import {
   UserCheck,
   UserMinus,
 } from 'lucide-react';
-import { isFollowUpToday } from '../../lib/crmUtils';
+import {
+  CATEGORY_BADGE_STYLES,
+  isFollowUpToday,
+  normalizeDepartment,
+} from '../../lib/crmUtils';
 import type { Lead, TeamMember } from '../../types/crm';
 
 interface ManagerTeamPageProps {
@@ -178,6 +182,18 @@ export function ManagerTeamPage({
                           {member.name}
                         </h2>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const dept = normalizeDepartment(member.department);
+                            return dept ? (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                  CATEGORY_BADGE_STYLES[dept]
+                                }`}
+                              >
+                                {dept}
+                              </span>
+                            ) : null;
+                          })()}
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                               member.experience === 'Experienced'

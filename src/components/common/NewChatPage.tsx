@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -15,6 +15,7 @@ import {
   User,
   UserPlus,
 } from 'lucide-react';
+import { apiRequest } from '../../lib/api';
 import { CATEGORY_BADGE_STYLES, LEAD_CATEGORIES } from '../../lib/crmUtils';
 import type {
   LeadCategory,
@@ -22,6 +23,16 @@ import type {
   RoleView,
   TeamMember,
 } from '../../types/crm';
+
+interface ApprovedMetaTemplate {
+  id: string;
+  name: string;
+  language: string;
+  category: string;
+  headerText: string;
+  bodyText: string;
+  variableCount: number;
+}
 
 export interface StartChatPayload {
   name: string;
@@ -82,6 +93,26 @@ export function NewChatPage({
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [metaTemplates, setMetaTemplates] = useState<ApprovedMetaTemplate[]>([]);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ ok: boolean; templates: ApprovedMetaTemplate[] }>(
+      '/api/whatsapp/templates?status=APPROVED'
+    )
+      .then((res) => {
+        if (active && Array.isArray(res.templates)) {
+          setMetaTemplates(res.templates);
+        }
+      })
+      .catch(() => {
+        // Keep manual template inputs usable if Meta list fetch fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const phoneDigits = useMemo(() => cleanDisplayDigits(phoneInput), [phoneInput]);
   const isPhoneValid = phoneDigits.length >= 10 && phoneDigits.length <= 15;
@@ -113,23 +144,40 @@ export function NewChatPage({
     (roleView === 'admin' || roleView === 'manager') && teamMembers.length > 0;
 
   const isHelloWorld = templateName.trim().toLowerCase() === 'hello_world';
+  const selectedMetaTpl = useMemo(
+    () =>
+      metaTemplates.find(
+        (t) =>
+          t.name.toLowerCase() === templateName.trim().toLowerCase() &&
+          t.language === languageCode.trim()
+      ) ||
+      metaTemplates.find((t) => t.name.toLowerCase() === templateName.trim().toLowerCase()) ||
+      null,
+    [metaTemplates, templateName, languageCode]
+  );
 
   const previewTitle =
-    mode === 'template' && isHelloWorld ? 'Hello World' : '';
+    selectedMetaTpl?.headerText || (mode === 'template' && isHelloWorld ? 'Hello World' : '');
 
   const previewBody =
     mode === 'template'
-      ? isHelloWorld
-        ? 'Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta.'
-        : param1.trim()
-          ? `${templateName.trim() || 'template'}\n\n${param1.trim()}`
-          : `Template: ${templateName.trim() || 'template_name'} (${languageCode.trim() || 'en_US'})`
+      ? selectedMetaTpl?.bodyText
+        ? selectedMetaTpl.bodyText.replaceAll(
+            '{{1}}',
+            param1.trim() || name.trim() || 'Customer'
+          )
+        : isHelloWorld
+          ? 'Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta.'
+          : param1.trim()
+            ? `${templateName.trim() || 'template'}\n\n${param1.trim()}`
+            : `Template: ${templateName.trim() || 'template_name'} (${languageCode.trim() || 'en_US'})`
       : mode === 'text'
         ? text.trim() || 'Type your WhatsApp message...'
         : '';
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
 
     if (!isPhoneValid) {
@@ -145,6 +193,7 @@ export function NewChatPage({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await onStartChat({
@@ -156,12 +205,18 @@ export function NewChatPage({
         mode,
         templateName: templateName.trim(),
         languageCode: languageCode.trim() || 'en_US',
-        bodyParams: param1.trim() ? [param1.trim()] : [],
+        bodyParams:
+          param1.trim()
+            ? [param1.trim()]
+            : selectedMetaTpl && selectedMetaTpl.variableCount > 0
+              ? [name.trim() || 'Customer']
+              : [],
         text: text.trim(),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start chat');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -288,7 +343,7 @@ export function NewChatPage({
                   <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#667781]">
                     Category
                   </p>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-2">
                     {LEAD_CATEGORIES.map((cat) => {
                       const active = category === cat;
                       return (
@@ -364,7 +419,7 @@ export function NewChatPage({
                     [
                       ['template', 'Template'],
                       ['text', 'Message'],
-                      ['save_only', 'Save Only'],
+                      ['save_only', 'Save Contact'],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -387,23 +442,47 @@ export function NewChatPage({
                 {mode === 'template' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTemplateName('hello_world');
-                          setLanguageCode('en_US');
-                          setParam1('');
-                        }}
-                        className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                          isHelloWorld
-                            ? 'bg-[#d9fdd3] text-[#075E54] ring-1 ring-[#00a884]/30'
-                            : 'bg-[#f0f2f5] text-[#54656f] hover:bg-[#e7fce3]'
-                        }`}
-                      >
-                        hello_world
-                      </button>
+                      {(metaTemplates.length > 0
+                        ? metaTemplates
+                        : [
+                            {
+                              id: 'hello_world',
+                              name: 'hello_world',
+                              language: 'en_US',
+                              category: 'UTILITY',
+                              headerText: 'Hello World',
+                              bodyText: '',
+                              variableCount: 0,
+                            },
+                          ]
+                      ).map((tpl) => {
+                        const active =
+                          templateName.trim().toLowerCase() === tpl.name.toLowerCase() &&
+                          languageCode.trim() === tpl.language;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              setTemplateName(tpl.name);
+                              setLanguageCode(tpl.language);
+                              if (tpl.variableCount === 0) setParam1('');
+                              else if (!param1.trim() && name.trim()) setParam1(name.trim());
+                            }}
+                            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                              active
+                                ? 'bg-[#d9fdd3] text-[#075E54] ring-1 ring-[#00a884]/30'
+                                : 'bg-[#f0f2f5] text-[#54656f] hover:bg-[#e7fce3]'
+                            }`}
+                          >
+                            {tpl.name}
+                          </button>
+                        );
+                      })}
                       <span className="text-[11px] text-[#8696a0]">
-                        First message approved template
+                        {metaTemplates.length > 0
+                          ? `${metaTemplates.length} approved on Meta`
+                          : 'First message approved template'}
                       </span>
                     </div>
 
@@ -434,16 +513,16 @@ export function NewChatPage({
                       </div>
                     </div>
 
-                    {!isHelloWorld && (
+                    {!isHelloWorld && (selectedMetaTpl ? selectedMetaTpl.variableCount > 0 : true) && (
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                          Variable &#123;&#123;1&#125;&#125; (optional)
+                          Variable &#123;&#123;1&#125;&#125; (customer name)
                         </label>
                         <input
                           type="text"
                           value={param1}
                           onChange={(e) => setParam1(e.target.value)}
-                          placeholder="e.g. Customer name"
+                          placeholder={name.trim() || 'e.g. Rahul'}
                           className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
                         />
                       </div>

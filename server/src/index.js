@@ -97,7 +97,7 @@ app.get('/privacy-policy', (_req, res) => {
       `<p>Prigo Energy / Janta Solar (operated by MK Jantabazar Equipment Private Limited) respects your privacy. This policy explains how we collect and use information when you contact us through WhatsApp Cloud API or our Prigo CRM platform.</p>
       <h2>Information We Collect</h2>
       <ul>
-        <li>Your WhatsApp name, phone number, and messages (including images, videos, or PDFs you share) when you inquire about Solar Rooftop Systems, Commercial RO Systems, or Mineral Water Plants.</li>
+        <li>Your WhatsApp name, phone number, and messages (including images, videos, or PDFs you share) when you inquire about Solar Rooftop Systems or Commercial RO Systems.</li>
         <li>Internal team account details (name, email, phone, role) for authorized sales staff using Prigo CRM.</li>
       </ul>
       <h2>How We Use Information</h2>
@@ -117,7 +117,7 @@ app.get('/terms', (_req, res) => {
       'Terms of Service',
       `<p>By messaging Prigo Energy / Janta Solar (MK Jantabazar Equipment Private Limited) on WhatsApp or using Prigo CRM, you agree to these terms.</p>
       <ul>
-        <li>WhatsApp communication is used strictly for customer inquiries, quotations, order updates, and after-sales support for Solar Rooftop Systems, Commercial RO Systems, and Mineral Water Plants.</li>
+        <li>WhatsApp communication is used strictly for customer inquiries, quotations, order updates, and after-sales support for Solar Rooftop Systems and Commercial RO Systems.</li>
         <li>Access to Prigo CRM is restricted to authorized employees and partners. Misuse or unauthorized access is prohibited.</li>
         <li>Quotations and pricing shared over WhatsApp are subject to final technical survey and written invoice confirmation.</li>
       </ul>`

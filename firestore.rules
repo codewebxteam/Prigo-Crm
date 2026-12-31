@@ -54,6 +54,11 @@ rules_version = '2';
 //   - managerId: string (1..128) | null (optional)
 //   - unreadCount: int (required, 0..10000)
 //   - lastMessagePreview: string (optional, 0..2000 chars)
+//   - lastMessageSender: string enum ['customer', 'telecaller', 'bot'] | null
+//                        (optional, backend-only/immutable)
+//   - lastMessageDeliveryStatus: string enum ['sent', 'delivered', 'read', 'failed'] | null
+//                                (optional, backend-only/immutable)
+//   - lastMessageWamid: string (0..200) | null (optional, backend-only/immutable)
 //   - lastActivityAt: timestamp (required; request.time when changed by client)
 //   - createdAt: timestamp (required, immutable)
 //   - createdDateKey: string (required, 8..20 chars, immutable)
@@ -65,7 +70,7 @@ rules_version = '2';
 //   - aiEnabled: bool (optional)
 //   - aiHandoffReason: string (0..300) | null (optional)
 //   - lastCustomerMsgAt: timestamp | null (optional)
-//   - category: string enum ['Solar', 'RO', 'Water Plant'] | null (optional)
+//   - category: string enum ['Solar', 'RO'] | null (optional)
 //
 // Subcollection: leads/{leadId}/messages
 // Document ID: {messageId}
@@ -455,6 +460,9 @@ service cloud.firestore {
           'managerId',
           'unreadCount',
           'lastMessagePreview',
+          'lastMessageSender',
+          'lastMessageDeliveryStatus',
+          'lastMessageWamid',
           'lastActivityAt',
           'createdAt',
           'createdDateKey',
@@ -501,6 +509,15 @@ service cloud.firestore {
         data.unreadCount >= 0 &&
         data.unreadCount <= 10000 &&
         isOptionalString(data, 'lastMessagePreview', 0, 2000) &&
+        (!('lastMessageSender' in data) ||
+          data.lastMessageSender == null ||
+          (data.lastMessageSender is string &&
+            data.lastMessageSender in ['customer', 'telecaller', 'bot'])) &&
+        (!('lastMessageDeliveryStatus' in data) ||
+          data.lastMessageDeliveryStatus == null ||
+          (data.lastMessageDeliveryStatus is string &&
+            data.lastMessageDeliveryStatus in ['sent', 'delivered', 'read', 'failed'])) &&
+        isOptionalNullableString(data, 'lastMessageWamid', 0, 200) &&
         data.lastActivityAt is timestamp &&
         data.createdAt is timestamp &&
         isValidStringRange(data.createdDateKey, 8, 20) &&
@@ -514,7 +531,7 @@ service cloud.firestore {
         isOptionalNullableTimestamp(data, 'lastCustomerMsgAt') &&
         (!('category' in data) ||
           data.category == null ||
-          data.category in ['Solar', 'RO', 'Water Plant']);
+          data.category in ['Solar', 'RO']);
     }
 
     function isValidTimelineEvent(data) {
@@ -662,7 +679,6 @@ service cloud.firestore {
           'bio',
           'shift',
           'city',
-          'department',
           'whatsappNumber',
           'isActive',
           'updatedAt',
@@ -729,7 +745,10 @@ service cloud.firestore {
           'phoneNormalized',
           'createdAt',
           'createdDateKey',
-          'source'
+          'source',
+          'lastMessageSender',
+          'lastMessageDeliveryStatus',
+          'lastMessageWamid'
         ]) &&
         (!affectedKeys().hasAny(['assignedToId']) ||
           isValidLeadAssigneeForAdmin(request.resource.data.assignedToId)) &&
@@ -743,6 +762,9 @@ service cloud.firestore {
         resource.data.get('managerId', null) == request.auth.uid &&
         request.resource.data.get('managerId', null) == request.auth.uid &&
         affectedKeys().hasOnly([
+          'name',
+          'city',
+          'company',
           'status',
           'nextFollowUp',
           'nextFollowUpAt',
@@ -766,6 +788,9 @@ service cloud.firestore {
       return isTelecaller() &&
         resource.data.get('assignedToId', null) == request.auth.uid &&
         affectedKeys().hasOnly([
+          'name',
+          'city',
+          'company',
           'status',
           'convertedAt',
           'lostReason',

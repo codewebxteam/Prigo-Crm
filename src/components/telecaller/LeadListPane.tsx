@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   CalendarClock,
   Check,
+  CheckCheck,
   CheckSquare,
   MessageSquarePlus,
   Search,
   Send,
   X,
 } from 'lucide-react';
+import { ContactAvatar } from '../common/ContactAvatar';
 import {
   CATEGORY_BADGE_STYLES,
   LEAD_CATEGORIES,
@@ -284,12 +287,6 @@ export function LeadListPane({
             const hasUnread = lead.unreadCount > 0;
             const dueToday = isFollowUpToday(lead.nextFollowUp);
             const overdue = isFollowUpOverdue(lead.nextFollowUp);
-            const initials = lead.name
-              .split(' ')
-              .map((p) => p[0])
-              .slice(0, 2)
-              .join('')
-              .toUpperCase();
 
             return (
               <button
@@ -319,17 +316,12 @@ export function LeadListPane({
                   </span>
                 )}
 
-                <div
-                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-                    isSelected
-                      ? 'bg-[#008069] text-white'
-                      : dueToday
-                        ? 'bg-purple-100 text-purple-700'
-                        : 'bg-[#dfe5e7] text-[#54656f]'
-                  }`}
-                >
-                  {initials}
-                </div>
+                <ContactAvatar
+                  name={lead.name}
+                  phone={lead.phone}
+                  size="lg"
+                  highlighted={isSelected}
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -347,11 +339,45 @@ export function LeadListPane({
 
                   <div className="mt-0.5 flex items-center justify-between gap-2">
                     <p
-                      className={`truncate text-[13px] ${
+                      className={`flex min-w-0 items-center gap-1 text-[13px] ${
                         hasUnread ? 'font-medium text-[#111b21]' : 'text-[#667781]'
                       }`}
                     >
-                      {lead.lastMessagePreview}
+                      {lead.lastMessageSender &&
+                        lead.lastMessageSender !== 'customer' && (
+                          <span
+                            className="inline-flex shrink-0 items-center"
+                            title={
+                              lead.lastMessageDeliveryStatus === 'failed'
+                                ? 'Failed to deliver'
+                                : lead.lastMessageDeliveryStatus === 'read'
+                                  ? 'Read'
+                                  : lead.lastMessageDeliveryStatus === 'delivered'
+                                    ? 'Delivered'
+                                    : 'Sent'
+                            }
+                            aria-label={
+                              lead.lastMessageDeliveryStatus === 'failed'
+                                ? 'Failed to deliver'
+                                : lead.lastMessageDeliveryStatus === 'read'
+                                  ? 'Read'
+                                  : lead.lastMessageDeliveryStatus === 'delivered'
+                                    ? 'Delivered'
+                                    : 'Sent'
+                            }
+                          >
+                            {lead.lastMessageDeliveryStatus === 'failed' ? (
+                              <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
+                            ) : lead.lastMessageDeliveryStatus === 'read' ? (
+                              <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb]" />
+                            ) : lead.lastMessageDeliveryStatus === 'delivered' ? (
+                              <CheckCheck className="h-3.5 w-3.5 text-[#8696a0]" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5 text-[#8696a0]" />
+                            )}
+                          </span>
+                        )}
+                      <span className="truncate">{lead.lastMessagePreview}</span>
                     </p>
                     {hasUnread && (
                       <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[11px] font-bold text-white">

@@ -2,6 +2,7 @@ import express from 'express';
 import { adminAuth, adminDb, FieldValue } from '../firebaseAdmin.js';
 import { ensureFirebaseReady, requireAuth, requireRole } from '../middleware/auth.js';
 import { getImageKitAuthParams } from '../services/imagekitService.js';
+import { normalizeDepartment } from '../services/roundRobin.js';
 import { normalizeIndianPhone } from '../services/whatsappService.js';
 
 export const usersRouter = express.Router();
@@ -125,6 +126,15 @@ usersRouter.post('/users', requireAuth, requireRole('admin', 'manager'), async (
           ? req.crmUser.uid
           : managerId || null;
 
+    let normalizedDept = normalizeDepartment(department);
+    if (!normalizedDept && targetRole === 'telecaller' && assignedManagerId) {
+      const mgSnap = await adminDb.collection('users').doc(String(assignedManagerId)).get();
+      if (mgSnap.exists) {
+        normalizedDept = normalizeDepartment(mgSnap.data()?.department);
+      }
+    }
+    const finalDepartment = normalizedDept || String(department || '').trim();
+
     const joinedAt = new Date().toLocaleDateString('en-IN', {
       month: 'short',
       year: 'numeric',
@@ -142,7 +152,7 @@ usersRouter.post('/users', requireAuth, requireRole('admin', 'manager'), async (
       role: targetRole,
       managerId: assignedManagerId,
       experience: targetRole === 'telecaller' ? experience : null,
-      department: String(department).trim(),
+      department: finalDepartment,
       city: String(city).trim(),
       whatsappNumber: String(whatsappNumber || phone).trim(),
       shift: String(shift).trim(),
@@ -180,6 +190,7 @@ usersRouter.post('/users', requireAuth, requireRole('admin', 'manager'), async (
         const tcRef = adminDb.collection('users').doc(String(tcUid));
         batch.update(tcRef, {
           managerId: userRecord.uid,
+          ...(normalizedDept ? { department: normalizedDept } : {}),
           isActive: true,
           releasedAt: null,
           updatedAt: FieldValue.serverTimestamp(),

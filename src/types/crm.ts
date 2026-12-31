@@ -1,4 +1,4 @@
-export type LeadCategory = 'Solar' | 'RO' | 'Water Plant';
+export type LeadCategory = 'Solar' | 'RO';
 
 export type LeadStatus =
   | 'New'
@@ -27,7 +27,8 @@ export interface ChatMessage {
   text?: string;
   attachment?: MediaAttachment;
   timestamp: string;
-  deliveryStatus?: 'sent' | 'delivered' | 'read';
+  deliveryStatus?: 'sent' | 'delivered' | 'read' | 'failed';
+  deliveryError?: string;
 }
 
 export type TimelineEventType =
@@ -64,6 +65,8 @@ export interface Lead {
   managerId?: string | null;
   unreadCount: number;
   lastMessagePreview: string;
+  lastMessageSender?: 'customer' | 'telecaller' | 'bot';
+  lastMessageDeliveryStatus?: 'sent' | 'delivered' | 'read' | 'failed';
   lastActivityAt: string;
   createdAt: string; // ISO date string YYYY-MM-DD
   convertedAt?: string; // ISO date string YYYY-MM-DD
