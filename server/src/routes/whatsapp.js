@@ -162,7 +162,15 @@ whatsappRouter.post('/webhook', async (req, res) => {
               : null;
 
           const msgRef = leadDoc.ref.collection('messages').doc(wamid);
-          const msgDoc = await msgRef.get();
+          let msgDoc = await msgRef.get();
+          if (!msgDoc.exists) {
+            // Ultra-fast Meta status webhook can arrive before outbound batch commit settles
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            msgDoc = await msgRef.get();
+          }
+          const latestLeadDoc = await leadDoc.ref.get();
+          const latestLeadInfo = latestLeadDoc.exists ? latestLeadDoc.data() : leadInfo;
+
           if (msgDoc.exists) {
             if (status === 'failed') {
               await msgRef.update({
@@ -176,11 +184,11 @@ whatsappRouter.post('/webhook', async (req, res) => {
               }
             }
           }
-          if (leadInfo?.lastMessageWamid === wamid) {
+          if (latestLeadInfo?.lastMessageWamid === wamid) {
             if (status === 'failed') {
               await leadDoc.ref.update({ lastMessageDeliveryStatus: 'failed' });
             } else {
-              const curLeadRank = statusRank[leadInfo?.lastMessageDeliveryStatus] || 0;
+              const curLeadRank = statusRank[latestLeadInfo?.lastMessageDeliveryStatus] || 0;
               if (statusRank[status] >= curLeadRank) {
                 await leadDoc.ref.update({ lastMessageDeliveryStatus: status });
               }
@@ -508,7 +516,9 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
     const preview =
       finalText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Message sent');
 
-    await leadRef.collection('messages').doc(wamid).set({
+    const initialDeliveryStatus = deliveredViaMeta ? 'sent' : 'delivered';
+    const sendBatch = adminDb.batch();
+    sendBatch.set(leadRef.collection('messages').doc(wamid), {
       sender: 'telecaller',
       senderId: req.crmUser.uid,
       senderName: actorLabel,
@@ -516,20 +526,20 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
       text: finalText || null,
       attachment: attachment || null,
       wamid,
-      deliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+      deliveryStatus: initialDeliveryStatus,
       createdAt: FieldValue.serverTimestamp(),
     });
-
-    await leadRef.update({
+    sendBatch.update(leadRef, {
       unreadCount: 0,
       lastMessagePreview: preview.slice(0, 120),
       lastMessageSender: 'telecaller',
-      lastMessageDeliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+      lastMessageDeliveryStatus: initialDeliveryStatus,
       lastMessageWamid: wamid,
       lastActivityAt: FieldValue.serverTimestamp(),
       // Auto-pause AI when a human replies
       aiEnabled: false,
     });
+    await sendBatch.commit();
 
     const mediaDesc = attachment ? `${attachment.type.toUpperCase()} (${attachment.name})` : '';
     await leadRef.collection('timeline').add({
@@ -634,7 +644,9 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
         const preview =
           finalText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Broadcast sent');
 
-        await leadRef.collection('messages').doc(wamid).set({
+        const initialDeliveryStatus = deliveredViaMeta ? 'sent' : 'delivered';
+        const bcastBatch = adminDb.batch();
+        bcastBatch.set(leadRef.collection('messages').doc(wamid), {
           sender: 'telecaller',
           senderId: req.crmUser.uid,
           senderName: actorLabel,
@@ -642,19 +654,19 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
           text: finalText || null,
           attachment: attachment || null,
           wamid,
-          deliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+          deliveryStatus: initialDeliveryStatus,
           createdAt: FieldValue.serverTimestamp(),
         });
-
-        await leadRef.update({
+        bcastBatch.update(leadRef, {
           unreadCount: 0,
           lastMessagePreview: preview.slice(0, 120),
           lastMessageSender: 'telecaller',
-          lastMessageDeliveryStatus: deliveredViaMeta ? 'sent' : 'delivered',
+          lastMessageDeliveryStatus: initialDeliveryStatus,
           lastMessageWamid: wamid,
           lastActivityAt: FieldValue.serverTimestamp(),
           aiEnabled: false,
         });
+        await bcastBatch.commit();
 
         await leadRef.collection('timeline').add({
           type: 'whatsapp_out',
@@ -850,7 +862,8 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
           ? `[Template: ${cleanTemplate}] ${paramList.join(' • ')}`
           : `[Template: ${cleanTemplate}]`;
 
-      await leadRef.collection('messages').doc(wamid).set({
+      const tplBatch = adminDb.batch();
+      tplBatch.set(leadRef.collection('messages').doc(wamid), {
         sender: 'telecaller',
         senderId: req.crmUser.uid,
         senderName: actorLabel,
@@ -861,7 +874,7 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
         deliveryStatus: 'sent',
         createdAt: FieldValue.serverTimestamp(),
       });
-      await leadRef.update({
+      tplBatch.update(leadRef, {
         lastMessagePreview: messagePreview.slice(0, 120),
         lastMessageSender: 'telecaller',
         lastMessageDeliveryStatus: 'sent',
@@ -869,6 +882,7 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
         lastActivityAt: FieldValue.serverTimestamp(),
         unreadCount: 0,
       });
+      await tplBatch.commit();
       await leadRef.collection('timeline').add({
         type: 'whatsapp_out',
         title: `Template Sent: ${cleanTemplate}`,
@@ -887,7 +901,8 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
       deliveredViaMeta = true;
       messagePreview = cleanText;
 
-      await leadRef.collection('messages').doc(wamid).set({
+      const txtBatch = adminDb.batch();
+      txtBatch.set(leadRef.collection('messages').doc(wamid), {
         sender: 'telecaller',
         senderId: req.crmUser.uid,
         senderName: actorLabel,
@@ -898,7 +913,7 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
         deliveryStatus: 'sent',
         createdAt: FieldValue.serverTimestamp(),
       });
-      await leadRef.update({
+      txtBatch.update(leadRef, {
         lastMessagePreview: cleanText.slice(0, 120),
         lastMessageSender: 'telecaller',
         lastMessageDeliveryStatus: 'sent',
@@ -906,6 +921,7 @@ whatsappRouter.post('/start-chat', requireAuth, async (req, res) => {
         lastActivityAt: FieldValue.serverTimestamp(),
         unreadCount: 0,
       });
+      await txtBatch.commit();
       await leadRef.collection('timeline').add({
         type: 'whatsapp_out',
         title: 'WhatsApp Message Sent',

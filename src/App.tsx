@@ -439,13 +439,35 @@ export function App() {
       return matchesOwner && matchesCategory && matchesFilter && matchesQuery;
     });
 
-    if (statusFilter === 'Today Follow-ups') {
-      return [...list].sort((a, b) =>
-        (a.nextFollowUp ?? '').localeCompare(b.nextFollowUp ?? '')
-      );
-    }
-    return list;
-  }, [inboxLeadsPool, roleView, ownerFilter, categoryFilter, searchQuery, statusFilter]);
+    const ordered =
+      statusFilter === 'Today Follow-ups'
+        ? [...list].sort((a, b) =>
+            (a.nextFollowUp ?? '').localeCompare(b.nextFollowUp ?? '')
+          )
+        : list;
+
+    if (!selectedLeadId || latestMessages.length === 0) return ordered;
+    const newest = latestMessages[latestMessages.length - 1];
+    return ordered.map((lead) =>
+      lead.id === selectedLeadId
+        ? {
+            ...lead,
+            lastMessageSender: newest.sender,
+            lastMessageDeliveryStatus:
+              newest.sender === 'customer' ? undefined : newest.deliveryStatus,
+          }
+        : lead
+    );
+  }, [
+    inboxLeadsPool,
+    roleView,
+    ownerFilter,
+    categoryFilter,
+    searchQuery,
+    statusFilter,
+    selectedLeadId,
+    latestMessages,
+  ]);
 
   const selectedLead = useMemo(() => {
     if (!selectedLeadId) return null;
