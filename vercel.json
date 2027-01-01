@@ -6,7 +6,7 @@
       "destination": "https://prigo-crm-production.up.railway.app/api/:path*"
     },
     {
-      "source": "/((?!api/|assets/|manifest\\.webmanifest|icon\\.svg|favicon\\.svg|icons\\.svg).*)",
+      "source": "/((?!api/|assets/|sw\\.js|manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|apple-touch-icon\\.png|favicon\\.svg|icons\\.svg).*)",
       "destination": "/index.html"
     }
   ]

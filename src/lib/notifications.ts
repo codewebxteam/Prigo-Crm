@@ -83,19 +83,44 @@ export function showBrowserNotification(opts: {
 }): void {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  const options: NotificationOptions & { renotify?: boolean } = {
+    body: opts.body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: `prigo-lead-${opts.leadId}`,
+    renotify: true,
+    data: { leadId: opts.leadId },
+  };
+
+  // Android Chrome requires Service Worker registration.showNotification()
+  // (which also drives the Android Home Screen notification dot / number badge)
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (reg) {
+          return reg.showNotification(opts.title, options);
+        }
+        const notif = new Notification(opts.title, options);
+        notif.onclick = () => {
+          window.focus();
+          opts.onClick?.();
+          notif.close();
+        };
+      })
+      .catch(() => {});
+    return;
+  }
+
   try {
-    const notif = new Notification(opts.title, {
-      body: opts.body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
-      tag: `prigo-lead-${opts.leadId}`,
-    });
+    const notif = new Notification(opts.title, options);
     notif.onclick = () => {
       window.focus();
       opts.onClick?.();
       notif.close();
     };
   } catch {
-    // Some mobile webviews require service worker notification registration
+    // Ignore unsupported webview notification errors
   }
 }

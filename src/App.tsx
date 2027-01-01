@@ -194,6 +194,20 @@ export function App() {
 
   const toastTimerRef = useRef<number | null>(null);
   const leadsSnapshotSeenRef = useRef(false);
+  const activeViewRef = useRef({
+    selectedLeadId,
+    mobileView,
+    roleView,
+    soundAlerts: tcSettings.soundAlerts,
+  });
+  useEffect(() => {
+    activeViewRef.current = {
+      selectedLeadId,
+      mobileView,
+      roleView,
+      soundAlerts: tcSettings.soundAlerts,
+    };
+  });
   const notifyError = (err: unknown, fallback = 'Action failed') => {
     const msg = err instanceof Error ? err.message : fallback;
     setToastError(msg);
@@ -336,6 +350,25 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Open exact chat when user taps an Android/Desktop OS notification handled by sw.js
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const leadId = event.data?.type === 'OPEN_LEAD' ? String(event.data.leadId || '') : '';
+      if (!leadId) return;
+      const view = activeViewRef.current;
+      if (view.roleView === 'admin') setAdPage('leads');
+      else if (view.roleView === 'manager') setMgPage('leads');
+      else setTcPage('workspace');
+      setSelectedLeadId(leadId);
+      setMobileView('chat');
+      setIsTimelineOpen(false);
+      markLeadReadInDb(leadId).catch(() => {});
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
   }, []);
 
   useEffect(() => {
@@ -576,20 +609,6 @@ export function App() {
 
   const prevUnreadMapRef = useRef<Map<string, number> | null>(null);
   const incomingTimerRef = useRef<number | null>(null);
-  const activeViewRef = useRef({
-    selectedLeadId,
-    mobileView,
-    roleView,
-    soundAlerts: tcSettings.soundAlerts,
-  });
-  useEffect(() => {
-    activeViewRef.current = {
-      selectedLeadId,
-      mobileView,
-      roleView,
-      soundAlerts: tcSettings.soundAlerts,
-    };
-  });
 
   useEffect(() => {
     if (!profile) {
