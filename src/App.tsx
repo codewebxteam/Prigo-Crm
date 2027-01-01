@@ -194,6 +194,143 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToastError(null), 5000);
   };
 
+  // Step-by-step mobile/browser Back button handling (prevents closing entire app on one Back press)
+  const [backTick, setBackTick] = useState(0);
+  const isAtRootScreen =
+    !previewMedia &&
+    !confirmSelfOnlineOpen &&
+    !pendingMemberToggle &&
+    !pendingManagerToggle &&
+    !pendingReleaseMember &&
+    !pendingBlockMember &&
+    !pendingBlockManager &&
+    !newChatOpen &&
+    !broadcastOpen &&
+    !reassignLeadId &&
+    !memberFormOpen &&
+    !viewingMemberId &&
+    !managerFormOpen &&
+    !viewingManagerId &&
+    !isTimelineOpen &&
+    mobileView === 'list' &&
+    (roleView === 'admin'
+      ? adPage === 'leads'
+      : roleView === 'manager'
+        ? mgPage === 'leads'
+        : tcPage === 'workspace');
+  const canStepBack = Boolean(firebaseUser && profile && !isAtRootScreen);
+
+  const stepBackRef = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    stepBackRef.current = () => {
+      if (previewMedia) {
+        setPreviewMedia(null);
+        return true;
+      }
+      if (confirmSelfOnlineOpen) {
+        setConfirmSelfOnlineOpen(false);
+        return true;
+      }
+      if (pendingMemberToggle) {
+        setPendingMemberToggle(null);
+        return true;
+      }
+      if (pendingManagerToggle) {
+        setPendingManagerToggle(null);
+        return true;
+      }
+      if (pendingReleaseMember) {
+        setPendingReleaseMember(null);
+        return true;
+      }
+      if (pendingBlockMember) {
+        setPendingBlockMember(null);
+        return true;
+      }
+      if (pendingBlockManager) {
+        setPendingBlockManager(null);
+        return true;
+      }
+      if (newChatOpen) {
+        setNewChatOpen(false);
+        return true;
+      }
+      if (broadcastOpen) {
+        setBroadcastOpen(false);
+        setBroadcastInitialIds([]);
+        return true;
+      }
+      if (reassignLeadId) {
+        setReassignLeadId(null);
+        return true;
+      }
+      if (memberFormOpen) {
+        const keepDetail = editReturnToDetail;
+        setMemberFormOpen(false);
+        setEditingMember(null);
+        setEditReturnToDetail(false);
+        if (!keepDetail) setViewingMemberId(null);
+        return true;
+      }
+      if (viewingMemberId) {
+        setViewingMemberId(null);
+        return true;
+      }
+      if (managerFormOpen) {
+        const keepDetail = mgEditReturnToDetail;
+        setManagerFormOpen(false);
+        setEditingManager(null);
+        setMgEditReturnToDetail(false);
+        if (!keepDetail) setViewingManagerId(null);
+        return true;
+      }
+      if (viewingManagerId) {
+        setViewingManagerId(null);
+        return true;
+      }
+      if (isTimelineOpen) {
+        setIsTimelineOpen(false);
+        return true;
+      }
+      if (mobileView === 'chat') {
+        setMobileView('list');
+        return true;
+      }
+      if (roleView === 'admin' && adPage !== 'leads') {
+        setAdPage(adPage === 'settings' ? 'profile' : 'leads');
+        setMobileView('list');
+        return true;
+      }
+      if (roleView === 'manager' && mgPage !== 'leads') {
+        setMgPage(mgPage === 'settings' ? 'profile' : 'leads');
+        setMobileView('list');
+        return true;
+      }
+      if (roleView === 'telecaller' && tcPage !== 'workspace') {
+        setTcPage(tcPage === 'settings' ? 'profile' : 'workspace');
+        setMobileView('list');
+        return true;
+      }
+      return false;
+    };
+  });
+
+  useEffect(() => {
+    if (canStepBack && !window.history.state?.prigoGuard) {
+      window.history.pushState({ prigoGuard: true }, '');
+    }
+  }, [canStepBack, backTick]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (stepBackRef.current()) {
+        setBackTick((t) => t + 1);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(PREF_KEYS.mgSettings, JSON.stringify(mgSettings));
