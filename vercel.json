@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/((?!assets/|manifest\\.webmanifest|icon\\.svg|favicon\\.svg|icons\\.svg).*)", "destination": "/index.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "https://prigo-crm-production.up.railway.app/api/:path*"
+    },
+    {
+      "source": "/((?!api/|assets/|manifest\\.webmanifest|icon\\.svg|favicon\\.svg|icons\\.svg).*)",
+      "destination": "/index.html"
+    }
   ]
 }
