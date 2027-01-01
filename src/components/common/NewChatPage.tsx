@@ -89,7 +89,6 @@ export function NewChatPage({
   const [metaTemplates, setMetaTemplates] = useState<ApprovedMetaTemplate[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
-  const [showManualTemplate, setShowManualTemplate] = useState(false);
   const submittingRef = useRef(false);
 
   const loadApprovedTemplates = () => {
@@ -536,107 +535,76 @@ export function NewChatPage({
                         </div>
                       </div>
                     ) : metaTemplates.length > 0 ? (
-                      <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
-                        {metaTemplates.map((tpl) => {
-                          const active =
-                            templateName.trim().toLowerCase() === tpl.name.toLowerCase() &&
-                            languageCode.trim() === tpl.language;
-                          return (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => {
-                                setTemplateName(tpl.name);
-                                setLanguageCode(tpl.language);
-                                if (tpl.variableCount === 0) setParam1('');
-                                else if (!param1.trim() && name.trim()) setParam1(name.trim());
-                              }}
-                              className={`block w-full rounded-xl border p-3 text-left transition ${
-                                active
-                                  ? 'border-[#008069] bg-[#e7fce3]/55 ring-1 ring-[#008069]/25'
-                                  : 'border-[#e9edef] bg-[#f8fafb] hover:bg-[#f0f2f5]'
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <code className="text-xs font-bold text-[#111b21]">
-                                  {tpl.name}
-                                </code>
-                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
-                                  {tpl.language}
-                                </span>
-                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
-                                  {tpl.category}
-                                </span>
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#e7fce3] px-2 py-0.5 text-[9px] font-bold text-[#008069]">
-                                  <BadgeCheck className="h-3 w-3" />
-                                  APPROVED
-                                </span>
-                              </div>
-                              {tpl.bodyText && (
-                                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#54656f]">
-                                  {tpl.bodyText}
-                                </p>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
+                      <div className="space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="new-chat-template-select"
+                            className="mb-1 block text-[11px] font-semibold text-[#667781]"
+                          >
+                            Select Approved Template
+                          </label>
+                          <select
+                            id="new-chat-template-select"
+                            value={
+                              selectedMetaTpl
+                                ? `${selectedMetaTpl.name}::${selectedMetaTpl.language}`
+                                : `${metaTemplates[0].name}::${metaTemplates[0].language}`
+                            }
+                            onChange={(e) => {
+                              const [nextName, nextLang] = e.target.value.split('::');
+                              const found = metaTemplates.find(
+                                (t) => t.name === nextName && t.language === nextLang
+                              );
+                              if (!found) return;
+                              setTemplateName(found.name);
+                              setLanguageCode(found.language);
+                              if (found.variableCount === 0) setParam1('');
+                              else if (!param1.trim() && name.trim()) setParam1(name.trim());
+                            }}
+                            className="h-11 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-sm font-semibold text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white focus:ring-2 focus:ring-[#00a884]/15"
+                          >
+                            {metaTemplates.map((tpl) => (
+                              <option
+                                key={tpl.id}
+                                value={`${tpl.name}::${tpl.language}`}
+                              >
+                                {tpl.name} ({tpl.language} • {tpl.category})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-                    {!isHelloWorld && (selectedMetaTpl ? selectedMetaTpl.variableCount > 0 : true) && (
+                        {selectedMetaTpl?.bodyText && (
+                          <div className="rounded-xl border border-[#008069]/15 bg-[#e7fce3]/50 px-3 py-2 text-xs leading-relaxed text-[#111b21]">
+                            {selectedMetaTpl.bodyText.replaceAll(
+                              '{{1}}',
+                              param1.trim() || name.trim() || 'Customer'
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="rounded-xl bg-[#f8fafb] px-3 py-4 text-center text-xs text-[#667781]">
+                        No approved Meta templates found. Approve templates in Admin Settings first.
+                      </p>
+                    )}
+
+                    {selectedMetaTpl && selectedMetaTpl.variableCount > 0 && (
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                          Variable &#123;&#123;1&#125;&#125; (auto-uses Contact Name if blank)
+                        <label
+                          htmlFor="new-chat-var1"
+                          className="mb-1 block text-[11px] font-semibold text-[#667781]"
+                        >
+                          Customer Name for &#123;&#123;1&#125;&#125; (auto-fills if blank)
                         </label>
                         <input
+                          id="new-chat-var1"
                           type="text"
                           value={param1}
                           onChange={(e) => setParam1(e.target.value)}
                           placeholder={name.trim() || 'e.g. Rahul'}
                           className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
                         />
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setShowManualTemplate((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#667781] hover:text-[#008069]"
-                    >
-                      <ChevronRight
-                        className={`h-3.5 w-3.5 transition-transform ${
-                          showManualTemplate ? 'rotate-90' : ''
-                        }`}
-                      />
-                      Enter template name manually
-                    </button>
-
-                    {(showManualTemplate || (templatesError && metaTemplates.length === 0)) && (
-                      <div className="grid gap-3 sm:grid-cols-[1.4fr_0.6fr]">
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                            Template Name
-                          </label>
-                          <input
-                            type="text"
-                            value={templateName}
-                            onChange={(e) => setTemplateName(e.target.value)}
-                            placeholder="hello_world"
-                            className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                            Language
-                          </label>
-                          <input
-                            type="text"
-                            value={languageCode}
-                            onChange={(e) => setLanguageCode(e.target.value)}
-                            placeholder="en_US"
-                            className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
-                          />
-                        </div>
                       </div>
                     )}
                   </div>
