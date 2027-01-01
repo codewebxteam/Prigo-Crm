@@ -1,6 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
+  BadgeCheck,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -14,19 +16,28 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { apiRequest } from '../../lib/api';
 import {
   CATEGORY_BADGE_STYLES,
   LEAD_CATEGORIES,
   formatFileSize,
+  getContactTemplateName,
   isFollowUpToday,
 } from '../../lib/crmUtils';
 import type {
+  ApprovedMetaTemplate,
   Lead,
   LeadCategory,
   MediaAttachment,
   MediaType,
+  MetaTemplatePayload,
   QuickReplyTemplate,
 } from '../../types/crm';
+
+interface BroadcastResult {
+  sentCount: number;
+  failed: Array<{ leadId: string; reason: string }>;
+}
 
 interface BroadcastPageProps {
   availableLeads: Lead[];
@@ -37,8 +48,9 @@ interface BroadcastPageProps {
     leadIds: string[],
     text: string,
     attachment?: MediaAttachment,
-    rawFile?: File
-  ) => void | Promise<void>;
+    rawFile?: File,
+    template?: MetaTemplatePayload
+  ) => void | BroadcastResult | Promise<void | BroadcastResult>;
   onBack: () => void;
 }
 
@@ -65,16 +77,43 @@ export function BroadcastPage({
 }: BroadcastPageProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [showPicker, setShowPicker] = useState(initialSelectedIds.length === 0);
-  const [mode, setMode] = useState<'custom' | 'template'>('custom');
+  const [mode, setMode] = useState<'template' | 'custom'>('template');
   const [messageText, setMessageText] = useState('');
-  const [selectedTemplateId, setSelectedTemplateId] = useState(templates[0]?.id ?? '');
+  const [metaTemplates, setMetaTemplates] = useState<ApprovedMetaTemplate[]>([]);
+  const [loadingMetaTemplates, setLoadingMetaTemplates] = useState(true);
+  const [selectedMetaId, setSelectedMetaId] = useState('');
+  const [autoPersonalize, setAutoPersonalize] = useState(true);
+  const [templateVar1, setTemplateVar1] = useState('');
   const [attachment, setAttachment] = useState<MediaAttachment | null>(null);
   const [rawFile, setRawFile] = useState<File | null>(null);
   const [sentCount, setSentCount] = useState<number | null>(null);
+  const [failedList, setFailedList] = useState<Array<{ leadId: string; reason: string }>>([]);
   const [sentRecipients, setSentRecipients] = useState<Lead[]>([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const sendingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ ok: boolean; templates: ApprovedMetaTemplate[] }>(
+      '/api/whatsapp/templates?status=APPROVED'
+    )
+      .then((res) => {
+        if (!active) return;
+        const items = Array.isArray(res.templates) ? res.templates : [];
+        setMetaTemplates(items);
+        if (items.length > 0) setSelectedMetaId((prev) => prev || items[0].id);
+      })
+      .catch(() => {
+        // Keep custom message tab usable if Meta fetch fails
+      })
+      .finally(() => {
+        if (active) setLoadingMetaTemplates(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -85,19 +124,33 @@ export function BroadcastPage({
     [availableLeads, selectedIds]
   );
 
-  const activeTemplate = useMemo(
-    () => templates.find((t) => t.id === selectedTemplateId) ?? null,
-    [templates, selectedTemplateId]
+  const activeMetaTemplate = useMemo(
+    () =>
+      metaTemplates.find((t) => t.id === selectedMetaId) ??
+      metaTemplates[0] ??
+      null,
+    [metaTemplates, selectedMetaId]
   );
 
-  const rawText = mode === 'template' ? (activeTemplate?.text ?? '') : messageText;
   const previewLead = selectedLeads[0] ?? availableLeads[0];
-  const previewText = rawText.trim()
-    ? personalize(rawText.trim(), previewLead?.name ?? 'Customer')
-    : '';
+  const previewText = useMemo(() => {
+    if (mode === 'template') {
+      if (!activeMetaTemplate) return '';
+      const subName = autoPersonalize
+        ? getContactTemplateName(previewLead?.name, templateVar1.trim() || 'Customer')
+        : templateVar1.trim() || 'Customer';
+      return activeMetaTemplate.bodyText.replaceAll('{{1}}', subName);
+    }
+    return messageText.trim()
+      ? personalize(messageText.trim(), previewLead?.name ?? 'Customer')
+      : '';
+  }, [mode, activeMetaTemplate, autoPersonalize, previewLead, templateVar1, messageText]);
 
   const canSend =
-    selectedIds.length > 0 && (rawText.trim().length > 0 || Boolean(attachment));
+    selectedIds.length > 0 &&
+    (mode === 'template'
+      ? Boolean(activeMetaTemplate)
+      : messageText.trim().length > 0 || Boolean(attachment));
 
   const toggleLead = (id: string) => {
     setSelectedIds((prev) =>
@@ -138,14 +191,33 @@ export function BroadcastPage({
     setSending(true);
     setSendError(null);
     try {
-      await onSendBroadcast(
+      const templatePayload: MetaTemplatePayload | undefined =
+        mode === 'template' && activeMetaTemplate
+          ? {
+              name: activeMetaTemplate.name,
+              languageCode: activeMetaTemplate.language,
+              variableCount: activeMetaTemplate.variableCount,
+              autoPersonalize,
+              bodyParams: templateVar1.trim() ? [templateVar1.trim()] : [],
+              previewText: activeMetaTemplate.bodyText,
+            }
+          : undefined;
+
+      const result = await onSendBroadcast(
         selectedIds,
-        rawText.trim(),
-        attachment ?? undefined,
-        rawFile ?? undefined
+        mode === 'template' ? '' : messageText.trim(),
+        mode === 'template' ? undefined : attachment ?? undefined,
+        mode === 'template' ? undefined : rawFile ?? undefined,
+        templatePayload
       );
       setSentRecipients(selectedLeads);
-      setSentCount(selectedLeads.length);
+      if (result && typeof result === 'object' && 'sentCount' in result) {
+        setSentCount(result.sentCount);
+        setFailedList(Array.isArray(result.failed) ? result.failed : []);
+      } else {
+        setSentCount(selectedLeads.length);
+        setFailedList([]);
+      }
     } catch (err) {
       setSendError(
         err instanceof Error ? err.message : 'Failed to send broadcast message'
@@ -193,6 +265,14 @@ export function BroadcastPage({
             <p className="mt-1 text-xs text-[#667781]">
               Saved individually in each lead&apos;s WhatsApp chat &amp; timeline.
             </p>
+            {failedList.length > 0 && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-left text-[11px] text-rose-700">
+                <p className="font-bold">
+                  {failedList.length} failed:
+                </p>
+                <p className="mt-0.5 truncate">{failedList[0].reason}</p>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap justify-center gap-1.5">
               {sentRecipients.slice(0, 12).map((l) => (
@@ -351,8 +431,25 @@ export function BroadcastPage({
 
               {/* Message Composer Card */}
               <section className="space-y-3 rounded-2xl border border-[#e9edef] bg-white p-4 shadow-2xs">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex rounded-full bg-[#f0f2f5] p-0.5 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setMode('template')}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 transition ${
+                        mode === 'template'
+                          ? 'bg-white text-[#008069] shadow-2xs'
+                          : 'text-[#54656f]'
+                      }`}
+                    >
+                      <BadgeCheck className="h-3.5 w-3.5" />
+                      Meta Template
+                      {metaTemplates.length > 0 && (
+                        <span className="rounded-full bg-[#e7fce3] px-1.5 text-[10px] font-bold text-[#008069]">
+                          {metaTemplates.length}
+                        </span>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => setMode('custom')}
@@ -363,18 +460,6 @@ export function BroadcastPage({
                       }`}
                     >
                       Message
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMode('template')}
-                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 transition ${
-                        mode === 'template'
-                          ? 'bg-white text-[#008069] shadow-2xs'
-                          : 'text-[#54656f]'
-                      }`}
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      Template
                     </button>
                   </div>
 
@@ -391,109 +476,189 @@ export function BroadcastPage({
                   )}
                 </div>
 
-                {mode === 'custom' ? (
-                  <textarea
-                    rows={4}
-                    value={messageText}
-                    onChange={(e) => setMessageText(e.target.value)}
-                    placeholder="Type message (use {{name}} for personalization)..."
-                    className="w-full resize-y rounded-xl border border-[#e9edef] bg-[#f8fafb] px-3.5 py-2.5 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00a884]/20"
-                  />
+                {mode === 'template' ? (
+                  <div className="space-y-3">
+                    {loadingMetaTemplates ? (
+                      <div className="flex items-center justify-center gap-2 rounded-xl bg-[#f8fafb] py-6 text-xs text-[#667781]">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#008069]" />
+                        Loading approved Meta templates...
+                      </div>
+                    ) : metaTemplates.length === 0 ? (
+                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>
+                          No approved Meta templates found. Approve templates from Admin Settings first.
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {metaTemplates.map((tpl) => {
+                          const active = activeMetaTemplate?.id === tpl.id;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => setSelectedMetaId(tpl.id)}
+                              className={`block w-full rounded-xl border p-3 text-left transition ${
+                                active
+                                  ? 'border-[#008069] bg-[#e7fce3]/50 ring-1 ring-[#008069]/25'
+                                  : 'border-[#e9edef] bg-[#f8fafb] hover:bg-[#f0f2f5]'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <code className="text-xs font-bold text-[#111b21]">
+                                  {tpl.name}
+                                </code>
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
+                                  {tpl.language}
+                                </span>
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
+                                  {tpl.category}
+                                </span>
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#e7fce3] px-2 py-0.5 text-[10px] font-bold text-[#008069]">
+                                  <BadgeCheck className="h-3 w-3" />
+                                  APPROVED
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#54656f]">
+                                {tpl.bodyText}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {activeMetaTemplate && activeMetaTemplate.variableCount > 0 && (
+                      <div className="space-y-2 rounded-xl border border-[#e9edef] bg-[#f8fafb] p-3">
+                        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-[#111b21]">
+                          <span>Auto-use each contact&apos;s saved name for &#123;&#123;1&#125;&#125;</span>
+                          <input
+                            type="checkbox"
+                            checked={autoPersonalize}
+                            onChange={(e) => setAutoPersonalize(e.target.checked)}
+                            className="h-4 w-4 rounded accent-[#008069]"
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          value={templateVar1}
+                          onChange={(e) => setTemplateVar1(e.target.value)}
+                          placeholder={
+                            autoPersonalize
+                              ? 'Fallback if contact has no saved name (default: Customer)'
+                              : 'Custom value for {{1}}'
+                          }
+                          className="w-full rounded-xl border border-[#e9edef] bg-white px-3 py-2 text-xs focus:border-[#008069] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <div className="space-y-2">
-                    {templates.map((tpl) => {
-                      const active = tpl.id === selectedTemplateId;
-                      return (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => setSelectedTemplateId(tpl.id)}
-                          className={`block w-full rounded-xl border p-3 text-left transition ${
-                            active
-                              ? 'border-[#008069] bg-[#e7fce3]/50'
-                              : 'border-[#e9edef] bg-[#f8fafb] hover:bg-[#f0f2f5]'
-                          }`}
-                        >
-                          <p className="text-xs font-bold text-[#008069]">{tpl.label}</p>
-                          <p className="mt-0.5 text-xs text-[#54656f]">{tpl.text}</p>
-                        </button>
-                      );
-                    })}
+                  <div className="space-y-2.5">
+                    {templates.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {templates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => setMessageText(tpl.text)}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#e7fce3] px-2.5 py-1 text-[11px] font-semibold text-[#008069] hover:bg-[#d9fdd3]"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <textarea
+                      rows={4}
+                      value={messageText}
+                      onChange={(e) => setMessageText(e.target.value)}
+                      placeholder="Type message (use {{name}} for personalization)..."
+                      className="w-full resize-y rounded-xl border border-[#e9edef] bg-[#f8fafb] px-3.5 py-2.5 text-xs text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00a884]/20"
+                    />
                   </div>
                 )}
 
-                {/* Media Attach Bar */}
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => handleFileSelected(e, 'image')}
-                />
-                <input
-                  ref={videoInputRef}
-                  type="file"
-                  accept="video/*"
-                  className="hidden"
-                  onChange={(e) => handleFileSelected(e, 'video')}
-                />
-                <input
-                  ref={pdfInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="hidden"
-                  onChange={(e) => handleFileSelected(e, 'pdf')}
-                />
+                {/* Media Attach Bar (custom 24h message mode only) */}
+                {mode === 'custom' && (
+                  <>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleFileSelected(e, 'image')}
+                    />
+                    <input
+                      ref={videoInputRef}
+                      type="file"
+                      accept="video/*"
+                      className="hidden"
+                      onChange={(e) => handleFileSelected(e, 'video')}
+                    />
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={(e) => handleFileSelected(e, 'pdf')}
+                    />
 
-                {attachment ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl bg-[#e7fce3] px-3 py-2 text-xs">
-                    <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-[#075E54]">
-                      <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{attachment.name}</span>
-                      <span className="shrink-0 font-normal text-[#008069]">
-                        ({attachment.size})
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setAttachment(null)}
-                      aria-label="Remove attachment"
-                      className="rounded-full p-1 text-[#075E54] hover:bg-black/10"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => imageInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
-                    >
-                      <ImageIcon className="h-3.5 w-3.5 text-sky-600" />
-                      Image
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => videoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
-                    >
-                      <Film className="h-3.5 w-3.5 text-purple-600" />
-                      Video
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => pdfInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-rose-600" />
-                      PDF
-                    </button>
-                  </div>
+                    {attachment ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-[#e7fce3] px-3 py-2 text-xs">
+                        <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-[#075E54]">
+                          <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{attachment.name}</span>
+                          <span className="shrink-0 font-normal text-[#008069]">
+                            ({attachment.size})
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAttachment(null)}
+                          aria-label="Remove attachment"
+                          className="rounded-full p-1 text-[#075E54] hover:bg-black/10"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => imageInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5 text-sky-600" />
+                          Image
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => videoInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
+                        >
+                          <Film className="h-3.5 w-3.5 text-purple-600" />
+                          Video
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => pdfInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#f0f2f5] px-3 py-1.5 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef]"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-rose-600" />
+                          PDF
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <p className="text-[10px] text-[#667781]">
-                  24h+ inactive leads require an approved WhatsApp Template when live API is connected.
+                  {mode === 'template'
+                    ? 'Approved Meta templates deliver even to brand-new or 24h+ inactive numbers.'
+                    : 'Plain text/media only delivers to contacts active within the last 24 hours. Use Meta Template tab for others.'}
                 </p>
               </section>
 
@@ -539,9 +704,14 @@ export function BroadcastPage({
                   Preview ({previewLead?.name ?? 'Lead'})
                 </div>
                 <div className="wa-chat-bg min-h-48 p-4">
-                  {previewText || attachment ? (
+                  {previewText || (mode === 'custom' && attachment) ? (
                     <div className="ml-auto max-w-[90%] rounded-xl rounded-tr-none bg-[#d9fdd3] px-3 py-2 text-[#111b21] shadow-xs">
-                      {attachment && (
+                      {mode === 'template' && activeMetaTemplate?.headerText && (
+                        <p className="mb-1 text-xs font-bold text-[#111b21]">
+                          {activeMetaTemplate.headerText}
+                        </p>
+                      )}
+                      {mode === 'custom' && attachment && (
                         <div className="mb-1.5">
                           {attachment.type === 'image' && (
                             <img
@@ -570,6 +740,11 @@ export function BroadcastPage({
                       {previewText && (
                         <p className="whitespace-pre-wrap text-[13px] leading-snug">
                           {previewText}
+                        </p>
+                      )}
+                      {mode === 'template' && activeMetaTemplate?.footerText && (
+                        <p className="mt-1 text-[10px] text-[#667781]">
+                          {activeMetaTemplate.footerText}
                         </p>
                       )}
                       <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">

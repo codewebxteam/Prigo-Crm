@@ -85,6 +85,26 @@ export interface QuickReplyTemplate {
   text: string;
 }
 
+export interface ApprovedMetaTemplate {
+  id: string;
+  name: string;
+  language: string;
+  category: string;
+  headerText: string;
+  bodyText: string;
+  footerText: string;
+  variableCount: number;
+}
+
+export interface MetaTemplatePayload {
+  name: string;
+  languageCode: string;
+  bodyParams?: string[];
+  variableCount?: number;
+  autoPersonalize?: boolean;
+  previewText?: string;
+}
+
 export type TelecallerExperience = 'Fresher' | 'Experienced';
 
 export interface TeamMember {

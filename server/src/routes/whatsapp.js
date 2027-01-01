@@ -454,14 +454,24 @@ whatsappRouter.post('/webhook', async (req, res) => {
   }
 });
 
-// 3. Authenticated Outbound Send (Text / Image / Video / PDF via ImageKit URL)
+// 3. Authenticated Outbound Send (Text / Image / Video / PDF / Approved Meta Template)
 whatsappRouter.post('/send', requireAuth, async (req, res) => {
   try {
-    const { leadId, text = '', attachment = null, appendSignature = false, signatureText = '' } =
-      req.body || {};
+    const {
+      leadId,
+      text = '',
+      attachment = null,
+      template = null,
+      appendSignature = false,
+      signatureText = '',
+    } = req.body || {};
 
-    if (!leadId || (!String(text).trim() && !attachment)) {
-      return res.status(400).json({ error: 'leadId and message text or attachment are required' });
+    const templateName = String(template?.name || '').trim();
+
+    if (!leadId || (!String(text).trim() && !attachment && !templateName)) {
+      return res
+        .status(400)
+        .json({ error: 'leadId and message text, attachment, or approved template are required' });
     }
 
     const leadRef = adminDb.collection('leads').doc(String(leadId));
@@ -490,8 +500,51 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
 
     let wamid = `local-${Date.now()}`;
     let deliveredViaMeta = false;
+    let savedText = finalText;
+    let msgType = attachment?.type || 'text';
+    let timelineTitle = attachment
+      ? `WhatsApp ${attachment.type.toUpperCase()} Sent`
+      : 'WhatsApp Reply Sent';
 
-    if (isWhatsAppConfigured()) {
+    if (templateName) {
+      if (!isWhatsAppConfigured()) {
+        return res.status(400).json({ error: 'WhatsApp Cloud API is not configured' });
+      }
+      const savedLeadName = !isPlaceholderLeadName(leadData.name)
+        ? String(leadData.name).trim()
+        : '';
+      const rawParams = Array.isArray(template?.bodyParams)
+        ? template.bodyParams.map((v) => String(v || '').trim()).filter(Boolean)
+        : [];
+      const expectedVars = Number(template?.variableCount || 0);
+      const resolvedParams =
+        rawParams.length > 0
+          ? rawParams.map((v, idx) =>
+              idx === 0 && v.toLowerCase() === 'customer' && savedLeadName
+                ? savedLeadName
+                : v
+            )
+          : expectedVars > 0
+            ? [savedLeadName || 'Customer']
+            : [];
+
+      const result = await sendWhatsAppTemplate({
+        to: leadData.phoneNormalized || leadData.phone,
+        templateName,
+        languageCode: String(template?.languageCode || 'en_US').trim() || 'en_US',
+        bodyParams: resolvedParams,
+      });
+      wamid = result.wamid;
+      deliveredViaMeta = true;
+      msgType = 'text';
+      const tplPreview = String(template?.previewText || '').trim();
+      savedText = tplPreview
+        ? tplPreview.replace(/\{\{1\}\}/g, resolvedParams[0] || savedLeadName || 'Customer')
+        : resolvedParams.length > 0
+          ? `[Template: ${templateName}] ${resolvedParams.join(' • ')}`
+          : `[Template: ${templateName}]`;
+      timelineTitle = `Template Sent: ${templateName}`;
+    } else if (isWhatsAppConfigured()) {
       if (attachment?.url && ['image', 'video', 'pdf'].includes(attachment.type)) {
         const result = await sendWhatsAppMedia({
           to: leadData.phoneNormalized || leadData.phone,
@@ -512,9 +565,8 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
       }
     }
 
-    const msgType = attachment?.type || 'text';
     const preview =
-      finalText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Message sent');
+      savedText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Message sent');
 
     const initialDeliveryStatus = deliveredViaMeta ? 'sent' : 'delivered';
     const sendBatch = adminDb.batch();
@@ -523,8 +575,8 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
       senderId: req.crmUser.uid,
       senderName: actorLabel,
       type: msgType,
-      text: finalText || null,
-      attachment: attachment || null,
+      text: savedText || null,
+      attachment: templateName ? null : attachment || null,
       wamid,
       deliveryStatus: initialDeliveryStatus,
       createdAt: FieldValue.serverTimestamp(),
@@ -541,13 +593,11 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
     });
     await sendBatch.commit();
 
-    const mediaDesc = attachment ? `${attachment.type.toUpperCase()} (${attachment.name})` : '';
+    const mediaDesc = !templateName && attachment ? `${attachment.type.toUpperCase()} (${attachment.name})` : '';
     await leadRef.collection('timeline').add({
       type: 'whatsapp_out',
-      title: attachment
-        ? `WhatsApp ${attachment.type.toUpperCase()} Sent`
-        : 'WhatsApp Reply Sent',
-      description: [mediaDesc, finalText].filter(Boolean).join(' — ').slice(0, 500),
+      title: timelineTitle,
+      description: [mediaDesc, savedText].filter(Boolean).join(' — ').slice(0, 500),
       actor: actorLabel,
       actorId: req.crmUser.uid,
       createdAt: FieldValue.serverTimestamp(),
@@ -566,22 +616,30 @@ whatsappRouter.post('/send', requireAuth, async (req, res) => {
   }
 });
 
-// 4. Authenticated Bulk Broadcast
+// 4. Authenticated Bulk Broadcast (Custom Message / Media / Approved Meta Template)
 whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
   try {
     const {
       leadIds = [],
       text = '',
       attachment = null,
+      template = null,
       appendSignature = false,
       signatureText = '',
     } = req.body || {};
 
+    const templateName = String(template?.name || '').trim();
+
     if (!Array.isArray(leadIds) || leadIds.length === 0) {
       return res.status(400).json({ error: 'Select at least one lead' });
     }
-    if (!String(text).trim() && !attachment) {
-      return res.status(400).json({ error: 'Message text or attachment is required' });
+    if (!String(text).trim() && !attachment && !templateName) {
+      return res
+        .status(400)
+        .json({ error: 'Message text, attachment, or approved template is required' });
+    }
+    if (templateName && !isWhatsAppConfigured()) {
+      return res.status(400).json({ error: 'WhatsApp Cloud API is not configured' });
     }
 
     const actorLabel =
@@ -608,7 +666,11 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
           continue;
         }
 
-        const firstName = String(leadData.name || '').trim().split(/\s+/)[0] || leadData.name || '';
+        const savedLeadName = !isPlaceholderLeadName(leadData.name)
+          ? String(leadData.name).trim()
+          : '';
+        const firstName =
+          savedLeadName.split(/\s+/)[0] || savedLeadName || 'Customer';
         const personalized = String(text)
           .trim()
           .replace(/\{\{\s*name\s*\}\}/gi, firstName);
@@ -619,8 +681,46 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
 
         let wamid = `bcast-${Date.now()}-${leadId}`;
         let deliveredViaMeta = false;
+        let savedText = finalText;
+        let msgType = attachment?.type || 'text';
+        let timelineTitle = attachment
+          ? `Broadcast ${attachment.type.toUpperCase()} Sent`
+          : 'Broadcast Message Sent';
 
-        if (isWhatsAppConfigured()) {
+        if (templateName) {
+          const expectedVars = Number(template?.variableCount || 0);
+          const autoPersonalize = template?.autoPersonalize !== false;
+          const rawParams = Array.isArray(template?.bodyParams)
+            ? template.bodyParams.map((v) => String(v || '').trim()).filter(Boolean)
+            : [];
+          const fallbackVar = rawParams[0] || 'Customer';
+          const resolvedParams =
+            expectedVars > 0 || rawParams.length > 0
+              ? [
+                  autoPersonalize
+                    ? savedLeadName || fallbackVar
+                    : fallbackVar,
+                  ...rawParams.slice(1),
+                ]
+              : [];
+
+          const result = await sendWhatsAppTemplate({
+            to: leadData.phoneNormalized || leadData.phone,
+            templateName,
+            languageCode: String(template?.languageCode || 'en_US').trim() || 'en_US',
+            bodyParams: resolvedParams,
+          });
+          wamid = result.wamid;
+          deliveredViaMeta = true;
+          msgType = 'text';
+          const tplPreview = String(template?.previewText || '').trim();
+          savedText = tplPreview
+            ? tplPreview.replace(/\{\{1\}\}/g, resolvedParams[0] || savedLeadName || 'Customer')
+            : resolvedParams.length > 0
+              ? `[Template: ${templateName}] ${resolvedParams.join(' • ')}`
+              : `[Template: ${templateName}]`;
+          timelineTitle = `Broadcast Template: ${templateName}`;
+        } else if (isWhatsAppConfigured()) {
           if (attachment?.url && ['image', 'video', 'pdf'].includes(attachment.type)) {
             const result = await sendWhatsAppMedia({
               to: leadData.phoneNormalized || leadData.phone,
@@ -642,7 +742,7 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
         }
 
         const preview =
-          finalText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Broadcast sent');
+          savedText || (attachment ? `Sent ${attachment.type}: ${attachment.name}` : 'Broadcast sent');
 
         const initialDeliveryStatus = deliveredViaMeta ? 'sent' : 'delivered';
         const bcastBatch = adminDb.batch();
@@ -650,9 +750,9 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
           sender: 'telecaller',
           senderId: req.crmUser.uid,
           senderName: actorLabel,
-          type: attachment?.type || 'text',
-          text: finalText || null,
-          attachment: attachment || null,
+          type: msgType,
+          text: savedText || null,
+          attachment: templateName ? null : attachment || null,
           wamid,
           deliveryStatus: initialDeliveryStatus,
           createdAt: FieldValue.serverTimestamp(),
@@ -670,12 +770,10 @@ whatsappRouter.post('/broadcast', requireAuth, async (req, res) => {
 
         await leadRef.collection('timeline').add({
           type: 'whatsapp_out',
-          title: attachment
-            ? `Broadcast ${attachment.type.toUpperCase()} Sent`
-            : 'Broadcast Message Sent',
+          title: timelineTitle,
           description: [
-            attachment ? `${attachment.type.toUpperCase()} (${attachment.name})` : '',
-            finalText,
+            !templateName && attachment ? `${attachment.type.toUpperCase()} (${attachment.name})` : '',
+            savedText,
           ]
             .filter(Boolean)
             .join(' — ')

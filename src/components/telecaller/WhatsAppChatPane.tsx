@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowLeftRight,
+  BadgeCheck,
   Check,
   CheckCheck,
   Clock,
@@ -17,11 +18,14 @@ import {
   X,
 } from 'lucide-react';
 import { ContactAvatar } from '../common/ContactAvatar';
-import { formatFileSize } from '../../lib/crmUtils';
+import { apiRequest } from '../../lib/api';
+import { formatFileSize, getContactTemplateName } from '../../lib/crmUtils';
 import type {
+  ApprovedMetaTemplate,
   Lead,
   MediaAttachment,
   MediaType,
+  MetaTemplatePayload,
   QuickReplyTemplate,
 } from '../../types/crm';
 
@@ -37,7 +41,8 @@ interface WhatsAppChatPaneProps {
     leadId: string,
     text: string,
     attachment?: MediaAttachment,
-    rawFile?: File
+    rawFile?: File,
+    template?: MetaTemplatePayload
   ) => void | Promise<void>;
   onPreviewMedia: (attachment: MediaAttachment) => void;
   onBackToList?: () => void;
@@ -67,6 +72,61 @@ export function WhatsAppChatPane({
   const sendingRef = useRef(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [templateTab, setTemplateTab] = useState<'meta' | 'quick'>('meta');
+  const [metaTemplates, setMetaTemplates] = useState<ApprovedMetaTemplate[]>([]);
+  const [loadingMetaTemplates, setLoadingMetaTemplates] = useState(true);
+  const [selectedMetaId, setSelectedMetaId] = useState<string | null>(null);
+  const [metaVar1, setMetaVar1] = useState(() =>
+    getContactTemplateName(lead.name, '')
+  );
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ ok: boolean; templates: ApprovedMetaTemplate[] }>(
+      '/api/whatsapp/templates?status=APPROVED'
+    )
+      .then((res) => {
+        if (active && Array.isArray(res.templates)) {
+          setMetaTemplates(res.templates);
+        }
+      })
+      .catch(() => {
+        // Keep quick reply snippets usable if Meta fetch fails
+      })
+      .finally(() => {
+        if (active) setLoadingMetaTemplates(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedMetaTpl =
+    metaTemplates.find((t) => t.id === selectedMetaId) ?? null;
+
+  const handleSendMetaTemplate = async (tpl: ApprovedMetaTemplate) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    try {
+      const resolvedName = metaVar1.trim() || getContactTemplateName(lead.name, 'Customer');
+      await onSendMessage(lead.id, '', undefined, undefined, {
+        name: tpl.name,
+        languageCode: tpl.language,
+        variableCount: tpl.variableCount,
+        bodyParams: tpl.variableCount > 0 ? [resolvedName] : [],
+        previewText: tpl.bodyText,
+      });
+      setSelectedMetaId(null);
+      setShowTemplates(false);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Failed to send template');
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -343,43 +403,177 @@ export function WhatsAppChatPane({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick Reply Templates Drawer */}
+      {/* Approved Meta Templates & Quick Replies Drawer */}
       {showTemplates && (
-        <div className="border-t border-[#e9edef] bg-white px-3 py-2.5 sm:px-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#111b21]">Quick Templates</span>
+        <div className="max-h-80 overflow-y-auto border-t border-[#e9edef] bg-white px-3 py-2.5 sm:px-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-full bg-[#f0f2f5] p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setTemplateTab('meta');
+                  setSelectedMetaId(null);
+                }}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 transition ${
+                  templateTab === 'meta'
+                    ? 'bg-white text-[#008069] shadow-2xs'
+                    : 'text-[#54656f]'
+                }`}
+              >
+                <BadgeCheck className="h-3.5 w-3.5" />
+                Approved Meta
+                {metaTemplates.length > 0 && (
+                  <span className="rounded-full bg-[#e7fce3] px-1.5 text-[9px] font-bold text-[#008069]">
+                    {metaTemplates.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTemplateTab('quick');
+                  setSelectedMetaId(null);
+                }}
+                className={`rounded-full px-3 py-1 transition ${
+                  templateTab === 'quick'
+                    ? 'bg-white text-[#008069] shadow-2xs'
+                    : 'text-[#54656f]'
+                }`}
+              >
+                Quick Replies
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setShowTemplates(false)}
-              className="text-xs text-[#667781] hover:text-[#111b21]"
+              onClick={() => {
+                setSelectedMetaId(null);
+                setShowTemplates(false);
+              }}
+              className="text-xs font-medium text-[#667781] hover:text-[#111b21]"
             >
               Close
             </button>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {templates.length === 0 ? (
-              <p className="col-span-full py-2 text-xs text-[#667781]">
-                No quick templates saved. Add one from Settings.
+
+          {templateTab === 'meta' ? (
+            loadingMetaTemplates && metaTemplates.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-5 text-xs text-[#667781]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#008069]" />
+                Loading approved templates...
+              </div>
+            ) : metaTemplates.length === 0 ? (
+              <p className="py-3 text-xs text-[#667781]">
+                No approved Meta templates found. Approve templates from Admin Settings.
               </p>
-            ) : (
-              templates.map((tpl) => (
+            ) : selectedMetaTpl ? (
+              <div className="space-y-2.5 rounded-xl border border-[#008069]/25 bg-[#f8fafb] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <code className="text-xs font-bold text-[#111b21]">
+                      {selectedMetaTpl.name}
+                    </code>
+                    <span className="rounded-full bg-[#e7fce3] px-2 py-0.5 text-[9px] font-bold text-[#008069]">
+                      {selectedMetaTpl.language} • APPROVED
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMetaId(null)}
+                    className="text-[11px] font-semibold text-[#008069] hover:underline"
+                  >
+                    Change
+                  </button>
+                </div>
+
+                <div className="rounded-lg bg-[#d9fdd3] px-3 py-2 text-xs leading-relaxed text-[#111b21]">
+                  {selectedMetaTpl.bodyText.replaceAll(
+                    '{{1}}',
+                    metaVar1.trim() || getContactTemplateName(lead.name, 'Customer')
+                  )}
+                </div>
+
+                {selectedMetaTpl.variableCount > 0 && (
+                  <input
+                    type="text"
+                    value={metaVar1}
+                    onChange={(e) => setMetaVar1(e.target.value)}
+                    placeholder={getContactTemplateName(lead.name, 'Customer name')}
+                    className="w-full rounded-lg border border-[#d1d7db] bg-white px-3 py-1.5 text-xs focus:border-[#008069] focus:outline-none"
+                  />
+                )}
+
                 <button
-                  key={tpl.id}
                   type="button"
-                  onClick={() => {
-                    setMessageText(tpl.text);
-                    setShowTemplates(false);
-                  }}
-                  className="rounded-xl border border-[#e9edef] bg-[#f0f2f5] p-2.5 text-left transition hover:border-[#00a884] hover:bg-[#e7fce3]/60"
+                  disabled={sending}
+                  onClick={() => handleSendMetaTemplate(selectedMetaTpl)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#008069] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#075E54] disabled:cursor-not-allowed disabled:bg-slate-300"
                 >
-                  <p className="text-xs font-semibold text-[#008069]">{tpl.label}</p>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] text-[#54656f]">
-                    {tpl.text}
-                  </p>
+                  {sending ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Sending Template...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      Send Template on WhatsApp
+                    </>
+                  )}
                 </button>
-              ))
-            )}
-          </div>
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {metaTemplates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMetaId(tpl.id);
+                      setMetaVar1(getContactTemplateName(lead.name, ''));
+                    }}
+                    className="rounded-xl border border-[#e9edef] bg-[#f8fafb] p-2.5 text-left transition hover:border-[#00a884] hover:bg-[#e7fce3]/50"
+                  >
+                    <div className="flex flex-wrap items-center gap-1">
+                      <code className="text-[11px] font-bold text-[#075E54]">
+                        {tpl.name}
+                      </code>
+                      <span className="rounded-full bg-[#e7fce3] px-1.5 py-0.5 text-[9px] font-bold text-[#008069]">
+                        {tpl.language}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[11px] text-[#54656f]">
+                      {tpl.bodyText}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {templates.length === 0 ? (
+                <p className="col-span-full py-2 text-xs text-[#667781]">
+                  No quick templates saved. Add one from Settings.
+                </p>
+              ) : (
+                templates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      setMessageText(tpl.text);
+                      setShowTemplates(false);
+                    }}
+                    className="rounded-xl border border-[#e9edef] bg-[#f0f2f5] p-2.5 text-left transition hover:border-[#00a884] hover:bg-[#e7fce3]/60"
+                  >
+                    <p className="text-xs font-semibold text-[#008069]">{tpl.label}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-[#54656f]">
+                      {tpl.text}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
       )}
 

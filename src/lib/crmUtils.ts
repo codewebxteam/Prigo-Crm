@@ -26,6 +26,18 @@ export function normalizeDepartment(raw?: string | null): LeadCategory | null {
   return null;
 }
 
+export function isRealContactName(name?: string | null): boolean {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  if (lower === 'whatsapp lead' || lower === 'new contact') return false;
+  return /\p{L}/u.test(clean);
+}
+
+export function getContactTemplateName(name?: string | null, fallback = 'Customer'): string {
+  return isRealContactName(name) ? String(name).trim() : fallback;
+}
+
 export const LEAD_STATUSES: LeadStatus[] = [
   'New',
   'Contacted',

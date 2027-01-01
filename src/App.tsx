@@ -90,6 +90,7 @@ import type {
   ManagerProfile,
   ManagerSettings,
   MediaAttachment,
+  MetaTemplatePayload,
   QuickReplyTemplate,
   RoleView,
   TeamMember,
@@ -558,10 +559,11 @@ export function App() {
     leadId: string,
     text: string,
     attachment?: MediaAttachment,
-    rawFile?: File
+    rawFile?: File,
+    template?: MetaTemplatePayload
   ) => {
     let uploadedAttachment = attachment;
-    if (rawFile && attachment) {
+    if (!template && rawFile && attachment) {
       uploadedAttachment = await uploadMediaToImageKit(
         rawFile,
         attachment.type,
@@ -573,8 +575,9 @@ export function App() {
       method: 'POST',
       body: JSON.stringify({
         leadId,
-        text,
-        attachment: uploadedAttachment ?? null,
+        text: template ? '' : text,
+        attachment: template ? null : uploadedAttachment ?? null,
+        template: template ?? null,
         appendSignature: activeSettings.appendSignature,
         signatureText: activeSettings.signatureText,
       }),
@@ -585,10 +588,11 @@ export function App() {
     leadIds: string[],
     text: string,
     attachment?: MediaAttachment,
-    rawFile?: File
-  ) => {
+    rawFile?: File,
+    template?: MetaTemplatePayload
+  ): Promise<{ sentCount: number; failed: Array<{ leadId: string; reason: string }> }> => {
     let uploadedAttachment = attachment;
-    if (rawFile && attachment) {
+    if (!template && rawFile && attachment) {
       uploadedAttachment = await uploadMediaToImageKit(
         rawFile,
         attachment.type,
@@ -596,12 +600,17 @@ export function App() {
       );
     }
 
-    await apiRequest('/api/whatsapp/broadcast', {
+    return apiRequest<{
+      ok: boolean;
+      sentCount: number;
+      failed: Array<{ leadId: string; reason: string }>;
+    }>('/api/whatsapp/broadcast', {
       method: 'POST',
       body: JSON.stringify({
         leadIds,
-        text,
-        attachment: uploadedAttachment ?? null,
+        text: template ? '' : text,
+        attachment: template ? null : uploadedAttachment ?? null,
+        template: template ?? null,
         appendSignature: activeSettings.appendSignature,
         signatureText: activeSettings.signatureText,
       }),
