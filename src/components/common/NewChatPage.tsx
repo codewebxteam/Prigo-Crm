@@ -256,7 +256,7 @@ export function NewChatPage({
         className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)]"
       >
         {/* Left: Clean WhatsApp Contact & Composer Form */}
-        <div className="flex-1 overflow-y-auto px-3 py-3.5 pb-24 sm:px-5 lg:px-7 lg:py-6 lg:pb-8">
+        <div className="flex-1 overflow-y-auto px-3 py-3.5 pb-5 sm:px-5 lg:px-7 lg:py-6 lg:pb-8">
           <div className="mx-auto max-w-xl space-y-3.5">
             {error && (
               <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 shadow-2xs">
@@ -662,8 +662,8 @@ export function NewChatPage({
           </div>
         </aside>
 
-        {/* Mobile Sticky App-Style CTA Bar */}
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#e9edef] bg-white/95 px-3.5 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-xs lg:hidden">
+        {/* Mobile Sticky App-Style CTA Bar (stays cleanly above virtual keyboard) */}
+        <div className="z-20 shrink-0 border-t border-[#e9edef] bg-white/95 px-3.5 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-xs lg:hidden">
           <button
             type="submit"
             disabled={submitting || !isPhoneValid}

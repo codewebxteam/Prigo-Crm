@@ -12,7 +12,8 @@
 html,
 body,
 #root {
-  height: 100%;
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -21,6 +22,37 @@ body,
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
+}
+
+@media (max-width: 1023px) {
+  html.keyboard-open,
+  html.keyboard-open body {
+    overflow: hidden;
+  }
+
+  html.keyboard-open #root {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--app-offset-top, 0px);
+    height: var(--app-height, 100dvh);
+    overflow: hidden;
+  }
+
+  /* Ensure full-screen h-dvh shells shrink cleanly inside #root when keyboard opens */
+  html.keyboard-open .h-dvh {
+    height: 100%;
+  }
+
+  /* Keep focused inputs clear of sticky mobile footers/keyboards & prevent iOS auto-zoom */
+  .overflow-y-auto {
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 /* Authentic subtle WhatsApp chat wallpaper */

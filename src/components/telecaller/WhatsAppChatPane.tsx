@@ -137,6 +137,24 @@ export function WhatsAppChatPane({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [lead.id, lead.messages.length]);
 
+  const scrollToLatestInstant = () => {
+    window.setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    }, 120);
+  };
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const handleViewportResize = () => {
+      if (document.activeElement?.getAttribute('data-chat-composer') === 'true') {
+        scrollToLatestInstant();
+      }
+    };
+    vv.addEventListener('resize', handleViewportResize);
+    return () => vv.removeEventListener('resize', handleViewportResize);
+  }, []);
+
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>, type: MediaType) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -700,9 +718,12 @@ export function WhatsAppChatPane({
             value={messageText}
             onChange={(e) => setMessageText(e.target.value)}
             onKeyDown={handleKeyDown}
+            onFocus={scrollToLatestInstant}
+            data-no-autoscroll="true"
+            data-chat-composer="true"
             placeholder="Message"
             aria-label="WhatsApp message input"
-            className="max-h-28 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[14px] text-[#111b21] placeholder:text-[#667781] focus:outline-none"
+            className="max-h-28 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[16px] text-[#111b21] placeholder:text-[#667781] focus:outline-none lg:text-[14px]"
           />
 
           <button

@@ -14,7 +14,7 @@ export const config = {
   port: Number(process.env.PORT || 4000),
   corsOrigin:
     process.env.CORS_ORIGIN ||
-    'http://localhost:5173,https://prigo-crm-42072.web.app,https://prigo-crm-42072.firebaseapp.com',
+    'http://localhost:5173,https://prigo-crm.vercel.app,https://crm.prigoenergy.com,https://prigo-crm-42072.web.app,https://prigo-crm-42072.firebaseapp.com',
   publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, ''),
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || 'prigo-crm-42072',
   firebaseServiceAccountPath:
