@@ -15,6 +15,7 @@ import type { ManagerPage, ManagerProfile } from '../../types/crm';
 interface ManagerTopBarProps {
   profile: ManagerProfile;
   activePage: ManagerPage;
+  unreadCount?: number;
   onNavigate: (page: ManagerPage) => void;
   onSwitchToTelecaller?: () => void;
   onSwitchToAdmin?: () => void;
@@ -24,6 +25,7 @@ interface ManagerTopBarProps {
 export function ManagerTopBar({
   profile,
   activePage,
+  unreadCount = 0,
   onNavigate,
   onSwitchToTelecaller,
   onSwitchToAdmin,
@@ -97,6 +99,11 @@ export function ManagerTopBar({
               >
                 <Icon className="h-3.5 w-3.5" />
                 {item.label}
+                {item.id === 'leads' && unreadCount > 0 && (
+                  <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
               </button>
             );
           })}

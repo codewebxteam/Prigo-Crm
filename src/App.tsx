@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
-import { Loader2, X } from 'lucide-react';
+import { Bell, Loader2, X } from 'lucide-react';
 import { AdminBottomNav } from './components/admin/AdminBottomNav';
 import { AdminManagersPage } from './components/admin/AdminManagersPage';
 import { AdminProfilePage } from './components/admin/AdminProfilePage';
@@ -17,6 +17,7 @@ import { LoginScreen } from './components/auth/LoginScreen';
 import { AccessDeniedScreen } from './components/common/AccessDeniedScreen';
 import { BroadcastPage } from './components/common/BroadcastPage';
 import { ConfirmActionDialog } from './components/common/ConfirmActionDialog';
+import { ContactAvatar } from './components/common/ContactAvatar';
 import { NewChatPage, type StartChatPayload } from './components/common/NewChatPage';
 import { PrigoLogo } from './components/common/PrigoLogo';
 import { ManagerBottomNav } from './components/manager/ManagerBottomNav';
@@ -76,6 +77,11 @@ import {
   updateUserDocInDb,
 } from './lib/crmService';
 import { uploadMediaToImageKit } from './lib/imagekit';
+import {
+  playMessageChime,
+  showBrowserNotification,
+  updateAppBadgeAndTab,
+} from './lib/notifications';
 import type {
   AdminPage,
   AdminProfile,
@@ -187,6 +193,7 @@ export function App() {
   const [newChatOpen, setNewChatOpen] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
+  const leadsSnapshotSeenRef = useRef(false);
   const notifyError = (err: unknown, fallback = 'Action failed') => {
     const msg = err instanceof Error ? err.message : fallback;
     setToastError(msg);
@@ -359,7 +366,10 @@ export function App() {
       subscribeLeads(
         profile.role,
         profile.uid,
-        (leads) => setAllLeads(leads),
+        (leads) => {
+          leadsSnapshotSeenRef.current = true;
+          setAllLeads(leads);
+        },
         (err) => notifyError(err, 'Unable to load leads')
       )
     );
@@ -544,6 +554,120 @@ export function App() {
     () => inboxLeadsPool.filter((l) => l.unreadCount > 0).length,
     [inboxLeadsPool]
   );
+
+  // Sync browser tab title "(N) Prigo CRM", red-badge favicon, and PWA app icon badge
+  useEffect(() => {
+    updateAppBadgeAndTab(unreadLeadsCount);
+  }, [unreadLeadsCount]);
+
+  // Live in-app toast + chime + OS browser notification on new incoming messages
+  const [incomingAlert, setIncomingAlert] = useState<{
+    leadId: string;
+    name: string;
+    phone: string;
+    preview: string;
+  } | null>(null);
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+
+  const prevUnreadMapRef = useRef<Map<string, number> | null>(null);
+  const incomingTimerRef = useRef<number | null>(null);
+  const activeViewRef = useRef({
+    selectedLeadId,
+    mobileView,
+    roleView,
+    soundAlerts: tcSettings.soundAlerts,
+  });
+  useEffect(() => {
+    activeViewRef.current = {
+      selectedLeadId,
+      mobileView,
+      roleView,
+      soundAlerts: tcSettings.soundAlerts,
+    };
+  });
+
+  useEffect(() => {
+    if (!profile) {
+      prevUnreadMapRef.current = null;
+      leadsSnapshotSeenRef.current = false;
+      return;
+    }
+    if (!leadsSnapshotSeenRef.current) return;
+    const prev = prevUnreadMapRef.current;
+    const nextMap = new Map<string, number>();
+    for (const l of inboxLeadsPool) nextMap.set(l.id, l.unreadCount || 0);
+    prevUnreadMapRef.current = nextMap;
+
+    // Skip initial snapshot so existing unread chats don't spam alerts on page load
+    if (!prev) return;
+
+    const freshLeads = inboxLeadsPool.filter((l) => {
+      const prevVal = prev.get(l.id) ?? 0;
+      return (l.unreadCount || 0) > prevVal;
+    });
+    if (freshLeads.length === 0) return;
+
+    const latest = freshLeads[0];
+    const view = activeViewRef.current;
+    const isViewingRightNow =
+      latest.id === view.selectedLeadId &&
+      view.mobileView === 'chat' &&
+      !document.hidden;
+    if (isViewingRightNow) return;
+
+    if (view.soundAlerts) {
+      playMessageChime();
+    }
+
+    const openLead = () => {
+      if (view.roleView === 'admin') setAdPage('leads');
+      else if (view.roleView === 'manager') setMgPage('leads');
+      else setTcPage('workspace');
+      setSelectedLeadId(latest.id);
+      setMobileView('chat');
+      setIsTimelineOpen(false);
+      markLeadReadInDb(latest.id).catch(() => {});
+      setIncomingAlert(null);
+    };
+
+    showBrowserNotification({
+      leadId: latest.id,
+      title: `${latest.name} • New WhatsApp Message`,
+      body: latest.lastMessagePreview || 'Sent a new message',
+      onClick: openLead,
+    });
+
+    const alertTimer = window.setTimeout(() => {
+      setIncomingAlert({
+        leadId: latest.id,
+        name: latest.name,
+        phone: latest.phone,
+        preview: latest.lastMessagePreview || 'Sent a new message',
+      });
+      if (incomingTimerRef.current) window.clearTimeout(incomingTimerRef.current);
+      incomingTimerRef.current = window.setTimeout(() => setIncomingAlert(null), 6000);
+    }, 0);
+
+    return () => window.clearTimeout(alertTimer);
+  }, [inboxLeadsPool, profile]);
+
+  const handleEnableBrowserNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        playMessageChime();
+      }
+    } catch {
+      setNotifBannerDismissed(true);
+    }
+  };
 
   const leadCountsByOwner = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1133,6 +1257,75 @@ export function App() {
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-white">
+      {incomingAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 top-3 z-50 flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl border border-[#008069]/20 bg-white px-3.5 py-2.5 shadow-xl ring-1 ring-black/5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (roleView === 'admin') setAdPage('leads');
+              else if (roleView === 'manager') setMgPage('leads');
+              else setTcPage('workspace');
+              handleSelectLead(incomingAlert.leadId);
+              setIncomingAlert(null);
+            }}
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+          >
+            <div className="relative">
+              <ContactAvatar
+                name={incomingAlert.name}
+                phone={incomingAlert.phone}
+                size="sm"
+              />
+              <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-rose-600 ring-2 ring-white" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-bold text-[#111b21]">
+                {incomingAlert.name}
+              </p>
+              <p className="truncate text-[11px] text-[#54656f]">
+                {incomingAlert.preview}
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full bg-[#e7fce3] px-2 py-0.5 text-[10px] font-bold text-[#008069]">
+              Open
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIncomingAlert(null)}
+            aria-label="Dismiss notification"
+            className="shrink-0 rounded-full p-1 text-[#667781] hover:bg-[#f0f2f5]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {notifPermission === 'default' && !notifBannerDismissed && !toastError && !incomingAlert && (
+        <div className="fixed bottom-20 left-3 z-40 flex items-center gap-2 rounded-full border border-[#008069]/25 bg-white py-1.5 pl-3 pr-2 text-xs shadow-lg lg:bottom-4 lg:left-4">
+          <Bell className="h-3.5 w-3.5 text-rose-600" />
+          <button
+            type="button"
+            onClick={handleEnableBrowserNotifications}
+            className="font-semibold text-[#075E54] hover:underline"
+          >
+            Enable Alerts
+          </button>
+          <button
+            type="button"
+            onClick={() => setNotifBannerDismissed(true)}
+            aria-label="Dismiss notification prompt"
+            className="rounded-full p-0.5 text-[#667781] hover:bg-[#f0f2f5]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       {toastError && (
         <div className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-xl border border-rose-200 bg-rose-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
           <span className="truncate">{toastError}</span>
@@ -1159,6 +1352,7 @@ export function App() {
             <AdminTopBar
               profile={adminProfileObj}
               activePage={adPage}
+              unreadCount={unreadLeadsCount}
               onNavigate={(page) => {
                 clearSubPages();
                 setAdPage(page);
@@ -1512,6 +1706,7 @@ export function App() {
             <ManagerTopBar
               profile={activeManagerObj}
               activePage={mgPage}
+              unreadCount={unreadLeadsCount}
               onNavigate={(page) => {
                 clearSubPages();
                 setMgPage(page);
@@ -1864,6 +2059,7 @@ export function App() {
                   <TopBar
                     profile={tcProfileObj}
                     isOnline={isTcOnline}
+                    unreadCount={unreadLeadsCount}
                     onToggleOnline={() => setConfirmSelfOnlineOpen(true)}
                     onNavigate={setTcPage}
                     onSwitchToManager={

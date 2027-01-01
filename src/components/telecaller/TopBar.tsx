@@ -13,6 +13,7 @@ import type { AppPage, TelecallerProfile } from '../../types/crm';
 interface TopBarProps {
   profile: TelecallerProfile;
   isOnline: boolean;
+  unreadCount?: number;
   onToggleOnline: () => void;
   onNavigate: (page: AppPage) => void;
   onSwitchToManager?: () => void;
@@ -23,6 +24,7 @@ interface TopBarProps {
 export function TopBar({
   profile,
   isOnline,
+  unreadCount = 0,
   onToggleOnline,
   onNavigate,
   onSwitchToManager,
@@ -103,8 +105,16 @@ export function TopBar({
 
   return (
     <header className="relative z-30 flex items-center justify-between gap-3 border-b border-[#065249]/40 bg-gradient-to-r from-[#075E54] via-[#008069] to-[#008f75] px-4 py-2.5 text-white shadow-sm lg:px-5">
-      <div className="flex items-center">
+      <div className="flex items-center gap-2">
         <PrigoLogo size="md" variant="onDark" />
+        {unreadCount > 0 && (
+          <span
+            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white ring-2 ring-white/40"
+            title={`${unreadCount} unread chat${unreadCount === 1 ? '' : 's'}`}
+          >
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-2">

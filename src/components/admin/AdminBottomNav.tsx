@@ -63,7 +63,7 @@ export function AdminBottomNav({
               >
                 <Icon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2.3 : 1.9} />
                 {typeof tab.badge === 'number' && (
-                  <span className="absolute -top-0.5 right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#25D366] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white">
+                  <span className="absolute -top-0.5 right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white">
                     {tab.badge > 99 ? '99+' : tab.badge}
                   </span>
                 )}

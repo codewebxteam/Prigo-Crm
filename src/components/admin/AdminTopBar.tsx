@@ -16,6 +16,7 @@ import type { AdminPage, AdminProfile, RoleView } from '../../types/crm';
 interface AdminTopBarProps {
   profile: AdminProfile;
   activePage: AdminPage;
+  unreadCount?: number;
   onNavigate: (page: AdminPage) => void;
   onSwitchRole: (role: RoleView) => void;
   onSignOut?: () => void;
@@ -24,6 +25,7 @@ interface AdminTopBarProps {
 export function AdminTopBar({
   profile,
   activePage,
+  unreadCount = 0,
   onNavigate,
   onSwitchRole,
   onSignOut,
@@ -97,6 +99,11 @@ export function AdminTopBar({
               >
                 <Icon className="h-3.5 w-3.5" />
                 {item.label}
+                {item.id === 'leads' && unreadCount > 0 && (
+                  <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
               </button>
             );
           })}

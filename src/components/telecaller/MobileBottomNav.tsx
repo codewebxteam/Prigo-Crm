@@ -27,7 +27,7 @@ export function MobileBottomNav({
       label: 'Chat',
       icon: MessageSquare,
       badge: unreadCount > 0 ? unreadCount : undefined,
-      badgeClass: 'bg-[#25D366] text-white',
+      badgeClass: 'bg-rose-600 text-white',
     },
     {
       id: 'followups',
