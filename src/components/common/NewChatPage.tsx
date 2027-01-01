@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   BadgeCheck,
   Check,
@@ -10,6 +11,7 @@ import {
   MessageSquarePlus,
   MoreVertical,
   Phone,
+  RefreshCw,
   Send,
   Sparkles,
   User,
@@ -18,21 +20,12 @@ import {
 import { apiRequest } from '../../lib/api';
 import { CATEGORY_BADGE_STYLES, LEAD_CATEGORIES } from '../../lib/crmUtils';
 import type {
+  ApprovedMetaTemplate,
   LeadCategory,
   QuickReplyTemplate,
   RoleView,
   TeamMember,
 } from '../../types/crm';
-
-interface ApprovedMetaTemplate {
-  id: string;
-  name: string;
-  language: string;
-  category: string;
-  headerText: string;
-  bodyText: string;
-  variableCount: number;
-}
 
 export interface StartChatPayload {
   name: string;
@@ -94,7 +87,44 @@ export function NewChatPage({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [metaTemplates, setMetaTemplates] = useState<ApprovedMetaTemplate[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [showManualTemplate, setShowManualTemplate] = useState(false);
   const submittingRef = useRef(false);
+
+  const loadApprovedTemplates = () => {
+    setLoadingTemplates(true);
+    setTemplatesError(null);
+    apiRequest<{ ok: boolean; templates: ApprovedMetaTemplate[] }>(
+      '/api/whatsapp/templates?status=APPROVED'
+    )
+      .then((res) => {
+        const items = Array.isArray(res.templates) ? res.templates : [];
+        setMetaTemplates(items);
+        if (items.length > 0) {
+          const preferred =
+            items.find((t) =>
+              category === 'RO'
+                ? t.name.toLowerCase() === 'welcome_ro'
+                : t.name.toLowerCase() === 'welcome_solar'
+            ) || items[0];
+          setTemplateName((prev) =>
+            prev === 'hello_world' || !items.some((t) => t.name === prev)
+              ? preferred.name
+              : prev
+          );
+          setLanguageCode(preferred.language);
+        }
+      })
+      .catch((err) => {
+        setTemplatesError(
+          err instanceof Error ? err.message : 'Unable to load approved Meta templates'
+        );
+      })
+      .finally(() => {
+        setLoadingTemplates(false);
+      });
+  };
 
   useEffect(() => {
     let active = true;
@@ -102,12 +132,24 @@ export function NewChatPage({
       '/api/whatsapp/templates?status=APPROVED'
     )
       .then((res) => {
-        if (active && Array.isArray(res.templates)) {
-          setMetaTemplates(res.templates);
+        if (!active) return;
+        const items = Array.isArray(res.templates) ? res.templates : [];
+        setMetaTemplates(items);
+        if (items.length > 0) {
+          const preferred =
+            items.find((t) => t.name.toLowerCase() === 'welcome_solar') || items[0];
+          setTemplateName(preferred.name);
+          setLanguageCode(preferred.language);
         }
       })
-      .catch(() => {
-        // Keep manual template inputs usable if Meta list fetch fails
+      .catch((err) => {
+        if (!active) return;
+        setTemplatesError(
+          err instanceof Error ? err.message : 'Unable to load approved Meta templates'
+        );
+      })
+      .finally(() => {
+        if (active) setLoadingTemplates(false);
       });
     return () => {
       active = false;
@@ -350,7 +392,23 @@ export function NewChatPage({
                         <button
                           key={cat}
                           type="button"
-                          onClick={() => setCategory(cat)}
+                          onClick={() => {
+                            setCategory(cat);
+                            const matchName =
+                              cat === 'RO' ? 'welcome_ro' : 'welcome_solar';
+                            const found = metaTemplates.find(
+                              (t) => t.name.toLowerCase() === matchName
+                            );
+                            if (
+                              found &&
+                              (templateName === 'welcome_ro' ||
+                                templateName === 'welcome_solar' ||
+                                templateName === 'hello_world')
+                            ) {
+                              setTemplateName(found.name);
+                              setLanguageCode(found.language);
+                            }
+                          }}
                           className={`rounded-xl px-2 py-2 text-xs font-semibold ring-1 ring-inset transition ${
                             active
                               ? CATEGORY_BADGE_STYLES[cat]
@@ -441,82 +499,94 @@ export function NewChatPage({
               <div className="p-4">
                 {mode === 'template' && (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(metaTemplates.length > 0
-                        ? metaTemplates
-                        : [
-                            {
-                              id: 'hello_world',
-                              name: 'hello_world',
-                              language: 'en_US',
-                              category: 'UTILITY',
-                              headerText: 'Hello World',
-                              bodyText: '',
-                              variableCount: 0,
-                            },
-                          ]
-                      ).map((tpl) => {
-                        const active =
-                          templateName.trim().toLowerCase() === tpl.name.toLowerCase() &&
-                          languageCode.trim() === tpl.language;
-                        return (
-                          <button
-                            key={tpl.id}
-                            type="button"
-                            onClick={() => {
-                              setTemplateName(tpl.name);
-                              setLanguageCode(tpl.language);
-                              if (tpl.variableCount === 0) setParam1('');
-                              else if (!param1.trim() && name.trim()) setParam1(name.trim());
-                            }}
-                            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                              active
-                                ? 'bg-[#d9fdd3] text-[#075E54] ring-1 ring-[#00a884]/30'
-                                : 'bg-[#f0f2f5] text-[#54656f] hover:bg-[#e7fce3]'
-                            }`}
-                          >
-                            {tpl.name}
-                          </button>
-                        );
-                      })}
-                      <span className="text-[11px] text-[#8696a0]">
-                        {metaTemplates.length > 0
-                          ? `${metaTemplates.length} approved on Meta`
-                          : 'First message approved template'}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#075E54]">
+                        <BadgeCheck className="h-3.5 w-3.5 text-[#008069]" />
+                        Approved Meta Templates
+                        {metaTemplates.length > 0 && (
+                          <span className="rounded-full bg-[#e7fce3] px-1.5 py-0.5 text-[10px] font-bold text-[#008069]">
+                            {metaTemplates.length}
+                          </span>
+                        )}
                       </span>
+                      <button
+                        type="button"
+                        disabled={loadingTemplates}
+                        onClick={loadApprovedTemplates}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#f0f2f5] px-2.5 py-1 text-[10px] font-semibold text-[#54656f] hover:bg-[#e7fce3] hover:text-[#008069] disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${loadingTemplates ? 'animate-spin' : ''}`}
+                        />
+                        Refresh
+                      </button>
                     </div>
 
-                    <div className="grid gap-3 sm:grid-cols-[1.4fr_0.6fr]">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                          Template Name
-                        </label>
-                        <input
-                          type="text"
-                          value={templateName}
-                          onChange={(e) => setTemplateName(e.target.value)}
-                          placeholder="hello_world"
-                          className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
-                        />
+                    {loadingTemplates && metaTemplates.length === 0 ? (
+                      <div className="flex items-center justify-center gap-2 rounded-xl bg-[#f8fafb] py-5 text-xs text-[#667781]">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#008069]" />
+                        Loading approved templates from Meta...
                       </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                          Language
-                        </label>
-                        <input
-                          type="text"
-                          value={languageCode}
-                          onChange={(e) => setLanguageCode(e.target.value)}
-                          placeholder="en_US"
-                          className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
-                        />
+                    ) : templatesError && metaTemplates.length === 0 ? (
+                      <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold">Approved templates load nahi hue</p>
+                          <p className="mt-0.5 text-[11px] opacity-90">{templatesError}</p>
+                        </div>
                       </div>
-                    </div>
+                    ) : metaTemplates.length > 0 ? (
+                      <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
+                        {metaTemplates.map((tpl) => {
+                          const active =
+                            templateName.trim().toLowerCase() === tpl.name.toLowerCase() &&
+                            languageCode.trim() === tpl.language;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => {
+                                setTemplateName(tpl.name);
+                                setLanguageCode(tpl.language);
+                                if (tpl.variableCount === 0) setParam1('');
+                                else if (!param1.trim() && name.trim()) setParam1(name.trim());
+                              }}
+                              className={`block w-full rounded-xl border p-3 text-left transition ${
+                                active
+                                  ? 'border-[#008069] bg-[#e7fce3]/55 ring-1 ring-[#008069]/25'
+                                  : 'border-[#e9edef] bg-[#f8fafb] hover:bg-[#f0f2f5]'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <code className="text-xs font-bold text-[#111b21]">
+                                  {tpl.name}
+                                </code>
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
+                                  {tpl.language}
+                                </span>
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#54656f] ring-1 ring-[#e9edef]">
+                                  {tpl.category}
+                                </span>
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#e7fce3] px-2 py-0.5 text-[9px] font-bold text-[#008069]">
+                                  <BadgeCheck className="h-3 w-3" />
+                                  APPROVED
+                                </span>
+                              </div>
+                              {tpl.bodyText && (
+                                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#54656f]">
+                                  {tpl.bodyText}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
 
                     {!isHelloWorld && (selectedMetaTpl ? selectedMetaTpl.variableCount > 0 : true) && (
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
-                          Variable &#123;&#123;1&#125;&#125; (customer name)
+                          Variable &#123;&#123;1&#125;&#125; (auto-uses Contact Name if blank)
                         </label>
                         <input
                           type="text"
@@ -525,6 +595,48 @@ export function NewChatPage({
                           placeholder={name.trim() || 'e.g. Rahul'}
                           className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
                         />
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowManualTemplate((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#667781] hover:text-[#008069]"
+                    >
+                      <ChevronRight
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          showManualTemplate ? 'rotate-90' : ''
+                        }`}
+                      />
+                      Enter template name manually
+                    </button>
+
+                    {(showManualTemplate || (templatesError && metaTemplates.length === 0)) && (
+                      <div className="grid gap-3 sm:grid-cols-[1.4fr_0.6fr]">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
+                            Template Name
+                          </label>
+                          <input
+                            type="text"
+                            value={templateName}
+                            onChange={(e) => setTemplateName(e.target.value)}
+                            placeholder="hello_world"
+                            className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#667781]">
+                            Language
+                          </label>
+                          <input
+                            type="text"
+                            value={languageCode}
+                            onChange={(e) => setLanguageCode(e.target.value)}
+                            placeholder="en_US"
+                            className="h-10 w-full rounded-xl border border-[#d1d7db] bg-[#f7f8fa] px-3 text-xs font-medium text-[#111b21] outline-none focus:border-[#00a884] focus:bg-white"
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
